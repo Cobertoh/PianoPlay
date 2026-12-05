@@ -1,0 +1,4 @@
+{
+ "note": "Extra courses with the same shape as COURSES in js/content/curriculum.js. Loaded at start-up; no rebuild needed.",
+ "courses": []
+}

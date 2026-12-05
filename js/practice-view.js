@@ -118,6 +118,7 @@ export function runQuiz(app, o) {
   const end = () => {
     st.recordQuiz(o.level ?? 0, score, n);
     const acc = score / n, stars = acc >= 0.95 ? 3 : acc >= 0.8 ? 2 : acc >= 0.55 ? 1 : 0;
+    o.onResult?.({ acc, score, n });
     let passed = true, first = false;
     if (o.lesson) { passed = acc >= 0.7; if (passed) first = st.completeLesson(o.lesson.id, acc, stars); }
     const ov = document.createElement('div'); ov.className = 'overlay';

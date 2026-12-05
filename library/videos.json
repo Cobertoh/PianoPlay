@@ -1,0 +1,4 @@
+{
+ "note": "Teacher/administrator video choices per lesson id, shown instead of the curated default. Example: {\"kb-layout\": {\"id\": \"jIYNJ9siQck\", \"title\": \"...\", \"instructor\": \"...\"}}",
+ "lessons": {}
+}
