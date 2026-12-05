@@ -4,6 +4,7 @@
 // land. Optional hollow-hand guide shows finger placement (see fingering.js).
 import { isBlack, midiToName } from './music.js';
 import { absWi } from './fingering.js';
+import { HandRig, drawSilhouette, drawDetails } from './hands.js';
 
 // right hand: ice blue, left hand: deep blue – one family, told apart by brightness
 export const PALETTE = {
@@ -33,8 +34,9 @@ export class Stage {
     this.lo = 21; this.hi = 108;
     this.pressed = new Map(); this.targets = new Map(); this.state = new Map(); this.flashes = new Map();
     this.parts = []; this.camPx = 0; this.focus = 60; this.ptrs = new Map(); this.cb = {};
-    this.last = performance.now();
+    this.last = performance.now(); this.bps = 1.5;
     this.hc = document.createElement('canvas'); this.hctx = this.hc.getContext('2d');
+    this.hc2 = document.createElement('canvas'); this.hctx2 = this.hc2.getContext('2d');
     this._ro = new ResizeObserver(() => this.resize());
     this._ro.observe(canvas.parentElement || canvas);
     this._bind();
@@ -47,14 +49,20 @@ export class Stage {
   on(ev, fn) { this.cb[ev] = fn; }
 
   setSong(song) {
-    this.song = song; this.notes = song.notes;
+    this.song = song; this.notes = song.notes; this.bps = (song.tempo || 90) / 60;
     this.state.clear(); this.parts.length = 0;
     const ms = song.notes.map((n) => n.m);
     this.songLo = Math.min(...ms); this.songHi = Math.max(...ms);
     this.setRange(this.songLo, this.songHi);
+    if (this.rigs) { this.rigs.R.setNotes(this.notes); this.rigs.L.setNotes(this.notes); }
     this.dirty = true;
   }
-  setPoses(poses) { this.poses = poses; this.dirty = true; }
+  setPoses(poses) {
+    this.poses = poses;
+    this.rigs = poses ? { R: new HandRig('R'), L: new HandRig('L') } : null;
+    if (this.rigs) { this.rigs.R.setNotes(this.notes); this.rigs.L.setNotes(this.notes); }
+    this.dirty = true;
+  }
   setRange(lo, hi) {
     this.reqLo = lo; this.reqHi = hi;
     let L = lo - ((lo % 12) + 12) % 12; if (isBlack(L)) L -= 1;
@@ -66,7 +74,13 @@ export class Stage {
     this.layout();
   }
   setHand(h) { this.hand = h; this.dirty = true; }
-  setBeat(b) { this.beat = b; this.dirty = true; }
+  setBeat(b) {
+    // measure how fast the score is moving (beats per second) so the hands can anticipate in real time
+    const t = performance.now();
+    if (this.playing && this._lb != null && t > this._lt) { const v = (b - this._lb) / ((t - this._lt) / 1000); if (v > 0.05 && v < 30) this.bps += (v - this.bps) * 0.15; }
+    this._lb = b; this._lt = t;
+    this.beat = b; this.dirty = true;
+  }
   setPlaying(p) { this.playing = p; }
   setTargets(map) { this.targets = map || new Map(); this.dirty = true; }
   setLook(beats) { this.opts.lookBeats = beats; this.layout(); this.dirty = true; }
@@ -97,7 +111,7 @@ export class Stage {
     this.W = w; this.H = h; this.dpr = dpr;
     this.cv.width = Math.round(w * dpr); this.cv.height = Math.round(h * dpr);
     this.cv.style.width = w + 'px'; this.cv.style.height = h + 'px';
-    this.hc.width = this.cv.width; this.hc.height = this.cv.height;
+    this.hc.width = this.hc2.width = this.cv.width; this.hc.height = this.hc2.height = this.cv.height;
     if (this.reqLo != null) this.setRange(this.reqLo, this.reqHi); else this.layout();
     this._bg = null; this.dirty = true;
   }
@@ -111,7 +125,7 @@ export class Stage {
     const H = this.H || 400;
     // keys keep piano proportions; the hand lane (when on) sits below them
     this.kh = Math.max(64, Math.min(190, Math.max(this.keyW * 5.4, H * (this.cam ? 0.15 : 0.12))));
-    this.laneH = this.opts.handGuide ? Math.max(46, Math.min(150, this.keyW * 5, H * 0.17)) : 0;
+    this.laneH = this.opts.handGuide ? Math.max(50, Math.min(170, this.keyW * 4.4, H * 0.24)) : 0;
     this.hitY = H - this.kh - this.laneH;
     this.rects = new Map();
     const bw = this.keyW * 0.58, bh = this.kh * 0.63;
@@ -157,7 +171,7 @@ export class Stage {
   _loop(now) {
     this._raf = requestAnimationFrame(this._loop);
     const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
-    const animating = this.playing || this.parts.length || this.pressed.size || this.flashes.size || this.targets.size;
+    const animating = (this.opts.handGuide && this.rigs) || this.playing || this.parts.length || this.pressed.size || this.flashes.size || this.targets.size;
     if (!animating && !this.dirty) return;
     this.dirty = false;
     this.draw(now, dt);
@@ -281,7 +295,7 @@ export class Stage {
     }
 
     this._keyboard(ctx, now, active);
-    if (this.opts.handGuide && this.poses) { this._active = active; this._hands(ctx, now); }
+    if (this.opts.handGuide && this.rigs) { this._active = active; this._hands(ctx, now, dt); }
 
     // sparks
     for (let i = this.parts.length - 1; i >= 0; i--) {
@@ -387,63 +401,72 @@ export class Stage {
     for (const t of pose.tips) { if (this._active?.has(t.m)) down.add(t.f); else target.add(t.f); }
     return { xs, bl, target, down };
   }
-  _hands(ctx, now) {
-    const kw = this.keyW, y0 = this.hitY, kh = this.kh, lane = this.laneH, W = this.W;
-    const g = this.hctx; g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.hc.width, this.hc.height); g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const fw = Math.max(7, kw * 0.7);
+  _hands(ctx, now, dt) {
+    const u = this.keyW, W = this.W, lane = this.laneH;
+    const g = this.hctx, dpr = this.dpr;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.hc.width, this.hc.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const G = { u, y0: this.hitY, kh: this.kh, H: this.H, wiX: (wi) => this.wiX(wi), bodyX: this.wiX(absWi(60)), now };
     const draws = [];
     for (const h of ['L', 'R']) {
       if (this.opts.hide[h]) continue;
-      const P = this._pose(h); if (!P) continue;
-      const dim = this.hand !== 'both' && this.hand !== h;
-      const tips = P.xs.map((wi, s) => {
-        const f = h === 'L' ? 5 - s : s + 1;
-        const thumb = f === 1;
-        const ty = y0 + (P.bl[s] ? kh * 0.46 : kh * 0.76) + (thumb ? kh * 0.06 : 0) - (f === 3 ? kh * 0.03 : 0);
-        return { x: this.wiX(wi), y: ty, f, s };
-      });
-      const cx = (tips[0].x + tips[4].x) / 2, spread = Math.abs(tips[4].x - tips[0].x);
-      const palmW = Math.max(spread * 0.92, kw * 3.6), palmTop = y0 + kh + lane * 0.12;
-      // knuckles sit on an arc just below the keys, fingers converge a little toward the wrist
-      const kn = tips.map((t) => { const f = t.f; if (f === 1) { const side = h === 'R' ? -1 : 1; return { x: cx + side * palmW * 0.46, y: palmTop + lane * 0.52 }; } const off = (t.x - cx) * 0.78; return { x: cx + off, y: palmTop + (f === 3 ? 0 : f === 5 ? lane * 0.12 : lane * 0.04) }; });
-      draws.push({ h, tips, kn, cx, palmW, palmTop, dim, P });
+      const rig = this.rigs[h];
+      const ok = rig.update({ beat: this.beat, bps: Math.max(0.2, this.bps), playing: this.playing, pose: this._pose(h), active: this._active, dt: Math.max(dt, 1 / 240), now });
+      if (!ok) continue;
+      draws.push({ h, geo: rig.geometry(G), dim: this.hand !== 'both' && this.hand !== h });
     }
-    // silhouettes (solid) on the offscreen canvas, then outline only
-    const silhouette = (d, grow) => {
-      g.lineCap = 'round'; g.lineJoin = 'round';
-      for (const t of d.tips) { const k = d.kn[t.s]; g.lineWidth = (t.f === 5 ? fw * 0.86 : t.f === 1 ? fw * 1.05 : fw) + grow; g.beginPath(); g.moveTo(k.x, k.y); g.lineTo(t.x, t.y); g.stroke(); }
-      g.lineWidth = fw * 1.4 + grow;
-      const pw = d.palmW, x0 = d.cx - pw / 2, top = d.palmTop - fw * 0.2;
-      g.beginPath(); rrp(g, x0 - grow / 2, top - grow / 2, pw + grow, this.H - top + 40, fw * 1.1); g.fill();
-    };
-    function rrp(c, x, y, w, h2, r) { c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h2, r); c.arcTo(x + w, y + h2, x, y + h2, r); c.arcTo(x, y + h2, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+    if (!draws.length) return;
+    // 1) one solid silhouette of both hands, so fills and shadows never double up where parts overlap
+    const g2 = this.hctx2;
+    g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalCompositeOperation = 'source-over'; g2.clearRect(0, 0, this.hc2.width, this.hc2.height); g2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g2.fillStyle = g2.strokeStyle = '#000';
+    for (const d of draws) drawSilhouette(g2, d.geo, 0);
+    // 2) soft shadow on the keys (image drawn off-canvas so only its shadow lands)
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const off = this.hc2.width + 50;
+    ctx.shadowColor = 'rgba(0,0,12,.34)'; ctx.shadowBlur = u * 0.8 * dpr; ctx.shadowOffsetX = off + u * 0.3 * dpr; ctx.shadowOffsetY = u * 0.6 * dpr;
+    ctx.drawImage(this.hc2, -off, 0);
+    ctx.restore();
+    // 3) smoked-glass tint so the hands read over white keys, still see-through
+    g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalCompositeOperation = 'source-in'; g2.fillStyle = 'rgba(8,16,40,1)'; g2.fillRect(0, 0, this.hc2.width, this.hc2.height); g2.globalCompositeOperation = 'source-over';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.34; ctx.drawImage(this.hc2, 0, 0); ctx.restore();
+    // 4) hollow outlines: a dark halo for contrast, then the light line (grown silhouette minus the silhouette)
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.hc.width, this.hc.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const line = Math.max(1.3, u * 0.06);
     for (const d of draws) {
       const col = HANDCOL[d.h], a = d.dim ? 0.35 : 1;
-      g.save(); g.globalAlpha = 1; g.strokeStyle = `rgba(${col},${a})`; g.fillStyle = `rgba(${col},${a})`;
-      silhouette(d, 3.2);
-      g.globalCompositeOperation = 'destination-out'; g.strokeStyle = '#000'; g.fillStyle = '#000';
-      silhouette(d, 0);
-      g.globalCompositeOperation = 'source-over'; g.strokeStyle = `rgba(${col},${0.07 * a})`; g.fillStyle = `rgba(${col},${0.07 * a})`;
-      silhouette(d, 0);
+      g.save();
+      g.fillStyle = g.strokeStyle = `rgba(4,8,22,${0.55 * a})`; drawSilhouette(g, d.geo, line * 4.2);
+      g.fillStyle = g.strokeStyle = `rgba(${col},${a})`; drawSilhouette(g, d.geo, line * 2);
+      g.globalCompositeOperation = 'destination-out'; g.fillStyle = g.strokeStyle = '#000'; drawSilhouette(g, d.geo, 0);
       g.restore();
     }
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.hc, 0, 0); ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    // fingertips: the fingers that play next are marked with their number
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.hc, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (const d of draws) {
+      const col = HANDCOL[d.h], a = d.dim ? 0.35 : 1, glow = PALETTE[d.h].glow;
+      drawDetails(ctx, d.geo, col, a, u);
       if (d.dim) continue;
-      const col = HANDCOL[d.h];
-      for (const t of d.tips) {
-        const on = d.P.target.has(t.f), down = d.P.down.has(t.f);
-        if (!on && !down) continue;
-        const r = Math.max(6, fw * 0.48);
-        if (down) { ctx.fillStyle = `rgba(${PALETTE[d.h].glow},.95)`; ctx.shadowColor = `rgba(${PALETTE[d.h].glow},.9)`; ctx.shadowBlur = 12; }
-        else { const pulse = 0.6 + 0.3 * Math.sin(now / 200); ctx.fillStyle = `rgba(${col},${0.22 + 0.18 * pulse})`; ctx.shadowBlur = 0; }
-        ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, 6.283); ctx.fill(); ctx.shadowBlur = 0;
-        ctx.strokeStyle = `rgba(${col},.95)`; ctx.lineWidth = 1.4; ctx.stroke();
-        if (r >= 7) { ctx.fillStyle = down ? '#06102a' : '#fff'; ctx.font = `700 ${Math.round(r * 1.05)}px -apple-system, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(t.f), t.x, t.y + 0.5); ctx.textBaseline = 'alphabetic'; }
+      for (const F of d.geo.fingers) {
+        const t = F.j[3];
+        if (F.down) {
+          // the playing finger lights up from the key it presses
+          const gr = ctx.createRadialGradient(t[0], t[1], 0, t[0], t[1], u * 1.1);
+          gr.addColorStop(0, `rgba(${glow},.55)`); gr.addColorStop(1, `rgba(${glow},0)`);
+          ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(t[0], t[1], u * 1.1, 0, 6.283); ctx.fill();
+          ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = `rgba(${glow},.32)`;
+          for (let i = 2; i < 3; i++) { ctx.lineWidth = F.w[i] * 0.86; ctx.beginPath(); ctx.moveTo(F.j[i][0], F.j[i][1]); ctx.lineTo(F.j[i + 1][0], F.j[i + 1][1]); ctx.stroke(); }
+          ctx.restore();
+        }
+        if (F.next || F.down) {
+          // finger number on the fingertip
+          const r = Math.max(6, u * 0.3);
+          ctx.beginPath(); ctx.arc(t[0], t[1], r, 0, 6.283);
+          ctx.fillStyle = F.down ? `rgba(${glow},.95)` : 'rgba(6,10,22,.82)'; ctx.fill();
+          ctx.strokeStyle = `rgba(${col},.95)`; ctx.lineWidth = 1.2; ctx.stroke();
+          if (r >= 5) { ctx.fillStyle = F.down ? '#06102a' : '#fff'; ctx.font = `700 ${Math.max(8, Math.round(r * 1.1))}px -apple-system, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(F.f), t[0], t[1] + 0.5); ctx.textBaseline = 'alphabetic'; }
+        }
       }
     }
-    // fade the wrists into the bottom edge
-    if (lane) { const fg = ctx.createLinearGradient(0, this.H - lane * 0.45, 0, this.H); fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, 'rgba(0,0,0,.9)'); ctx.fillStyle = fg; ctx.fillRect(0, this.H - lane * 0.45, W, lane * 0.45); }
+    // fade the forearms into the bottom edge
+    if (lane) { const fg = ctx.createLinearGradient(0, this.H - lane * 0.5, 0, this.H); fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, 'rgba(0,0,0,.92)'); ctx.fillStyle = fg; ctx.fillRect(0, this.H - lane * 0.5, W, lane * 0.5); }
   }
 }
