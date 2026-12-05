@@ -23,6 +23,16 @@ for you; lenient/normal/strict detection, repeat previous note/chord, loop a mea
 note against the score). Left/right/both hands, show/hide each hand's notes, full screen, metronome,
 finger numbers, sustain-pedal lane.
 
+**Look**: the player is a black concert-style stage: an 88-key realistic keyboard (shrinks to the
+song's range on small screens), glowing ice-blue (right hand) and deep-blue (left hand) falling notes
+and a paper-white sheet strip that can be hidden. The rest of the app is minimal black / dark blue /
+white, with hairline lists instead of cards.
+
+**Hand guide** (`js/fingering.js`): outlined ("hollow") hands sit under the keyboard and move ahead of
+the music to the next hand position, with each fingertip over its key and the finger number in a
+circle that lights when that finger plays. Uses the score's fingering where it exists, otherwise a
+suggested five-finger-position fingering (marked as suggested). Toggle with the ✋ button.
+
 **Analysis** (`js/analysis.js`) is computed only from real input vs. the score: matched, wrong-key,
 missed and extra notes; early/late beyond a tolerance; mean/SD timing error (rushing/dragging);
 chords complete and together; per-measure accuracy; best and hardest 4-bar sections; short-held

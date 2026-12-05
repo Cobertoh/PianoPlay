@@ -10,6 +10,7 @@ import { analyze, analyzeGuided, starsFor } from './analysis.js';
 import { showReport, analyzePedal } from './report.js';
 import { DB } from './db.js';
 import { songToMidi } from './midi.js';
+import { computeHandPoses } from './fingering.js';
 
 export const SPEEDS = [25, 50, 60, 75, 90, 100];
 const MODE_LABEL = { watch: 'Watch', learn: 'Guided', play: 'Continuous', record: 'Practice & record' };
@@ -25,42 +26,35 @@ export class Player {
     const modes = ctx.isRecording ? [['watch', 'Playback']] : [['watch', 'Watch'], ['learn', 'Guided'], ['play', 'Continuous'], ['record', 'Record']];
     root.innerHTML = `
       <div class="p-top">
-        <button class="iconbtn" data-a="back" aria-label="Close">${ico('back')}</button>
+        <button class="iconbtn ghost" data-a="back" aria-label="Close">${ico('back')}</button>
         <div class="p-title"><b>${esc(song.title)}</b><span data-r="level"></span></div>
         <button class="chipbtn" data-a="input" aria-label="Input device"><i class="led" data-r="led"></i><span data-r="inp"></span></button>
-        <button class="iconbtn" data-a="fs" aria-label="Full screen">${ico('expand')}</button>
+        <button class="iconbtn ghost" data-a="fs" aria-label="Full screen">${ico('expand')}</button>
       </div>
       <div class="p-sheet" id="p-sheet"></div>
       <div class="p-stage"><canvas></canvas>
-        <div class="hud"><span class="pill" data-r="step" style="opacity:0"></span><span class="pill" data-r="live" style="opacity:0"></span><span class="pill rec" data-r="rec" style="display:none">${ico('rec')} <span>REC</span></span><span class="pill" data-r="pedal" style="display:none">Ped.</span></div>
+        <div class="hud"><span class="pill" data-r="step" style="opacity:0"></span><span class="pill" data-r="live" style="opacity:0"></span><span class="pill rec" data-r="rec" style="display:none">${ico('rec')} <span>REC</span></span><span class="pill" data-r="pedal" style="display:none">Pedal</span></div>
         <div class="timing-pop" data-r="tpop"></div>
         <div class="hint" data-r="hint"></div>
       </div>
       <div class="p-controls">
-        <div class="row ctl-row">
-          <div class="seg grow" data-g="mode">${modes.map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('')}</div>
-        </div>
-        <div class="row ctl-row">
-          <div class="seg hands grow" data-g="hand"><button class="l" data-v="L">Left</button><button data-v="both">Both</button><button class="r" data-v="R">Right</button></div>
-          <button class="tbtn sm" data-a="hideL" aria-label="Show or hide left-hand notes" title="Left-hand notes"><span class="hand-dot l"></span></button>
-          <button class="tbtn sm" data-a="hideR" aria-label="Show or hide right-hand notes" title="Right-hand notes"><span class="hand-dot r"></span></button>
-        </div>
-        <div class="speeds" data-g="speed">${SPEEDS.map((v) => `<button data-v="${v}">${v}%</button>`).join('')}</div>
-        <div class="transport">
-          <button class="tbtn" data-a="restart" aria-label="Restart" title="Restart">${ico('restart')}</button>
-          <button class="tbtn" data-a="repeat" aria-label="Repeat the previous note or chord" title="Repeat previous note/chord">${ico('repeat1')}</button>
-          <button class="tbtn" data-a="loop" aria-label="Loop" title="Loop current measure (long-press the sheet to pick a range)">${ico('loop')}</button>
-          <button class="play-btn" data-a="play" aria-label="Play"><svg viewBox="0 0 24 24" data-r="playico"><path d="M7 4.5v15l13-7.5z"/></svg></button>
-          <button class="tbtn" data-a="metro" aria-label="Metronome" title="Metronome">${ico('metro')}</button>
-          <button class="tbtn" data-a="finish" aria-label="End and show report" title="End & report">${ico('flag')}</button>
-          <button class="tbtn" data-a="more" aria-label="Practice settings" title="Settings">${ico('sliders')}</button>
-        </div>
-        <div class="row" style="justify-content:center;min-height:20px;gap:8px"><span class="loopchip" data-r="loopchip" style="display:none"></span><span class="small muted" data-r="time"></span></div>
+        <button class="ctl" data-a="restart" aria-label="Restart" title="Restart">${ico('restart')}</button>
+        <button class="ctl pick" data-pick="mode" aria-label="Practice mode"><span data-r="modelbl"></span>${ico('chev')}</button>
+        <button class="ctl pick" data-pick="hand" aria-label="Hands"><span data-r="handlbl"></span>${ico('chev')}</button>
+        <button class="play-btn" data-a="play" aria-label="Play"><svg viewBox="0 0 24 24" data-r="playico"><path d="M7 4.5v15l13-7.5z"/></svg></button>
+        <button class="ctl pick" data-pick="speed" aria-label="Speed"><span data-r="speedlbl"></span>${ico('chev')}</button>
+        <button class="ctl" data-a="guide" aria-label="Hand guide" title="Hand guide">${ico('hand')}</button>
+        <button class="ctl" data-a="more" aria-label="More" title="More">${ico('more')}</button>
+        <div class="p-foot"><span class="loopchip" data-r="loopchip" style="display:none"></span><span data-r="time"></span></div>
+        <div class="popover" data-r="pop" hidden></div>
       </div>`;
+    this.modes = modes;
     document.body.appendChild(root);
+    if (st.sheet === false) root.classList.add('no-sheet');
     this.q = (s) => root.querySelector(s);
     $('[data-r=level]', root).innerHTML = levelBadge(song.tier || song.level || 'Beginner') + (song.exact === false ? ' <span class="badge approx">simplified</span>' : '') + ' <span class="small muted">' + esc(ctx.sub || song.composer || '') + '</span>';
-    this.stage = new Stage($('canvas', root), { labels: st.labels === 'all' ? 'all' : 'c', colorMode: st.colors || 'hands', theme: st.theme === 'light' ? 'light' : 'dark', fingers: st.fingers !== false, lookBeats: st.lookBeats || 5 });
+    this.stage = new Stage($('canvas', root), { labels: st.labels === 'all' ? 'all' : 'c', colorMode: st.colors || 'hands', fingers: st.fingers !== false, lookBeats: st.lookBeats || 5, handGuide: st.handGuide !== false && !ctx.isRecording });
+    this.stage.setPoses(computeHandPoses(song.notes));
     this.sheet = new SheetView($('#p-sheet', root), { onTap: (b, bar) => this.onSheetTap(b, bar), onPan: () => {} });
     this.stage.setSong(song);
     if (ctx.ghost) this.stage.setGhost(ctx.ghost);
@@ -106,25 +100,43 @@ export class Player {
   syncUI() {
     if (this.dead) return;
     const st = this.app.store.settings, s = this.session;
-    $$('[data-g=mode] button', this.root).forEach((b) => b.classList.toggle('on', b.dataset.v === this.mode));
-    $$('[data-g=hand] button', this.root).forEach((b) => b.classList.toggle('on', b.dataset.v === this.hand));
     const sp = Math.round(s.speed * 100);
-    $$('[data-g=speed] button', this.root).forEach((b) => b.classList.toggle('on', +b.dataset.v === sp));
-    this.q('[data-a=metro]').classList.toggle('on', s.metronome);
-    this.q('[data-a=hideL]').classList.toggle('off', !!this.stage.opts.hide.L);
-    this.q('[data-a=hideR]').classList.toggle('off', !!this.stage.opts.hide.R);
-    this.q('[data-a=repeat]').style.display = this.mode === 'learn' ? '' : 'none';
-    this.q('[data-a=finish]').style.display = this.mode === 'watch' ? 'none' : '';
+    this.q('[data-r=modelbl]').textContent = (this.modes.find((m) => m[0] === this.mode) || this.modes[0])[1];
+    this.q('[data-r=handlbl]').textContent = { L: 'Left hand', R: 'Right hand', both: 'Both hands' }[this.hand];
+    this.q('[data-r=speedlbl]').textContent = sp + '%';
+    this.q('[data-a=guide]').classList.toggle('on', !!this.stage.opts.handGuide);
     const midi = this.app.input.midi, inp = st.input;
-    const label = inp === 'midi' ? (midi?.names?.length ? midi.names[0].replace(/\s*(MIDI|USB).*$/i, '').slice(0, 18) || 'MIDI' : 'MIDI · not found') : inp === 'mic' ? 'Microphone' : 'On-screen keys';
+    const label = inp === 'midi' ? (midi?.names?.length ? midi.names[0].replace(/\s*(MIDI|USB).*$/i, '').slice(0, 18) || 'MIDI' : 'No MIDI device') : inp === 'mic' ? 'Microphone' : 'Touch';
     this.q('[data-r=inp]').textContent = label;
     this.q('[data-r=led]').className = 'led ' + (inp === 'midi' && midi?.names?.length ? 'on' : inp === 'mic' ? 'warn' : '');
-    this.q('[data-a=loop]').classList.toggle('on', !!(s.loop || this.picking));
     const chip = this.q('[data-r=loopchip]');
     if (s.loop) { const bl = s.bl; chip.style.display = ''; chip.innerHTML = `${ico('loop')} m. ${Math.round(s.loop.a / bl) + 1}–${Math.round(s.loop.b / bl)} <span class="x">✕</span>`; }
     else chip.style.display = 'none';
     const dur = tempoClock(this.song).sec(0, this.song.length) / s.speed;
     this.q('[data-r=time]').textContent = `${this.song.bars} bars · ${Math.round(this.song.tempo * s.speed)} bpm · ${fmtTime(dur)}`;
+  }
+  openPop(kind, anchor) {
+    const pop = this.q('[data-r=pop]'), s = this.session;
+    if (!pop.hidden && pop.dataset.kind === kind) { pop.hidden = true; return; }
+    const item = (v, t, on, sub = '') => `<button data-pv="${v}" class="${on ? 'on' : ''}"><span>${t}</span>${sub ? `<small>${sub}</small>` : ''}</button>`;
+    let html = '';
+    if (kind === 'mode') html = this.modes.map(([v, t]) => item(v, t, v === this.mode, { watch: 'See and hear it played', learn: 'Waits for you at every note', play: 'Keeps going, judged live', record: 'Captures your performance' }[v] || '')).join('');
+    if (kind === 'hand') html = [['L', 'Left hand'], ['both', 'Both hands'], ['R', 'Right hand']].map(([v, t]) => item(v, t, v === this.hand)).join('')
+      + `<div class="pop-sep"></div><div class="pop-row"><span>Show notes</span><button class="mini ${this.stage.opts.hide.L ? '' : 'on'}" data-hide="L">Left</button><button class="mini ${this.stage.opts.hide.R ? '' : 'on'}" data-hide="R">Right</button></div>`;
+    if (kind === 'speed') html = SPEEDS.map((v) => item(v, v + '%', Math.round(s.speed * 100) === v)).join('');
+    if (kind === 'more') html = [
+      this.mode === 'learn' ? `<button data-m="repeat">${ico('repeat1')}<span>Repeat previous note</span></button>` : '',
+      `<button data-m="loop" class="${s.loop || this.picking ? 'on' : ''}">${ico('loop')}<span>${s.loop ? 'Stop looping' : 'Loop measures'}</span></button>`,
+      `<button data-m="metro" class="${s.metronome ? 'on' : ''}">${ico('metro')}<span>Metronome</span></button>`,
+      `<button data-m="sheet" class="${this.root.classList.contains('no-sheet') ? '' : 'on'}">${ico('music')}<span>Sheet music</span></button>`,
+      this.mode !== 'watch' ? `<button data-m="finish">${ico('flag')}<span>End &amp; show report</span></button>` : '',
+      `<button data-m="settings">${ico('sliders')}<span>Practice settings</span></button>`,
+    ].join('');
+    pop.innerHTML = html; pop.dataset.kind = kind; pop.hidden = false; pop.className = 'popover ' + (kind === 'more' ? 'menu' : '');
+    const r = anchor.getBoundingClientRect(), pr = this.q('.p-controls').getBoundingClientRect();
+    const w = Math.min(260, pr.width - 16);
+    pop.style.width = w + 'px';
+    pop.style.left = Math.max(8, Math.min(pr.width - w - 8, r.left - pr.left + r.width / 2 - w / 2)) + 'px';
   }
   showHint() {
     const h = this.q('[data-r=hint]'), s = this.session;
@@ -143,29 +155,39 @@ export class Player {
     const r = this.root, s = this.session, app = this.app;
     r.addEventListener('click', async (e) => {
       if (e.target.closest('[data-r=loopchip]')) { s.setLoop(null); this.syncUI(); return; }
-      const b = e.target.closest('[data-a],[data-v]'); if (!b) return;
-      if (b.dataset.v) {
-        const g = b.parentElement.dataset.g;
-        if (g === 'mode') { if (this.mode === b.dataset.v) return; this.mode = b.dataset.v; s.pause(); this.applyMode(); }
-        else if (g === 'hand') { this.hand = b.dataset.v; s.setHand(this.hand); }
-        else if (g === 'speed') { s.setSpeed(+b.dataset.v / 100); }
+      const pop = this.q('[data-r=pop]');
+      const pk = e.target.closest('[data-pick]'); if (pk) { this.openPop(pk.dataset.pick, pk); return; }
+      const pv = e.target.closest('[data-pv]');
+      if (pv) {
+        const kind = pop.dataset.kind, v = pv.dataset.pv; pop.hidden = true;
+        if (kind === 'mode' && v !== this.mode) { this.mode = v; s.pause(); this.applyMode(); }
+        else if (kind === 'hand') { this.hand = v; s.setHand(v); }
+        else if (kind === 'speed') s.setSpeed(+v / 100);
         this.syncUI(); this.showHint(); return;
       }
+      const hd = e.target.closest('[data-hide]'); if (hd) { const h = hd.dataset.hide; this.stage.setHidden(h, !this.stage.opts.hide[h]); hd.classList.toggle('on', !this.stage.opts.hide[h]); return; }
+      const mm = e.target.closest('[data-m]');
+      if (mm) {
+        pop.hidden = true; const m = mm.dataset.m;
+        if (m === 'repeat') { s.repeatStep(); toast('Play that again'); }
+        else if (m === 'loop') {
+          if (s.loop) { s.setLoop(null); this.picking = false; }
+          else { this.picking = true; this.pickA = null; toast('Tap the first and last measure on the sheet music'); }
+        } else if (m === 'metro') s.metronome = !s.metronome;
+        else if (m === 'sheet') { this.root.classList.toggle('no-sheet'); this.app.store.set('settings.sheet', !this.root.classList.contains('no-sheet')); setTimeout(this.onResize, 30); }
+        else if (m === 'finish') { if (s._started && !s.finished) s._finish(); else toast('Play something first'); }
+        else if (m === 'settings') this.openSettings();
+        this.syncUI(); return;
+      }
+      if (!e.target.closest('.popover')) pop.hidden = true;
+      const b = e.target.closest('[data-a]'); if (!b) return;
       const a = b.dataset.a;
       if (a === 'back') this.close();
       else if (a === 'play') await this.togglePlay();
       else if (a === 'restart') { s.pause(); s.reset(); this.setPlayIcon(false); this.showHint(); this.live(); }
-      else if (a === 'repeat') { s.repeatStep(); toast('Play that again'); }
-      else if (a === 'loop') {
-        if (s.loop) { s.setLoop(null); this.picking = false; }
-        else if (this.picking) { this.picking = false; const bar = s.loopCurrentBar(); toast(`Looping measure ${bar + 1}`); }
-        else { this.picking = true; this.pickA = null; toast('Tap the first and last measure on the sheet – or tap ⟲ again to loop the current measure'); }
-        this.syncUI();
-      } else if (a === 'metro') { s.metronome = !s.metronome; this.syncUI(); }
-      else if (a === 'finish') { if (s._started && !s.finished) s._finish(); else toast('Play something first'); }
-      else if (a === 'hideL' || a === 'hideR') { const h = a.slice(-1); this.stage.setHidden(h, !this.stage.opts.hide[h]); this.syncUI(); }
+      else if (a === 'guide') { const on = !this.stage.opts.handGuide; this.stage.setOpt('handGuide', on); this.app.store.set('settings.handGuide', on); toast(on ? 'Hand guide on – follow the outlined hands' : 'Hand guide off'); this.syncUI(); }
       else if (a === 'fs') this.toggleFullscreen();
-      else if (a === 'more') this.openSettings();
+      else if (a === 'more') this.openPop('more', b);
       else if (a === 'input') this.openInput();
     });
     this._keyh = (e) => { if (/input|select|textarea/i.test(e.target.tagName)) return; if (e.code === 'Space' && !/button/i.test(e.target.tagName)) { e.preventDefault(); this.togglePlay(); } else if (e.key === 'Escape' && !document.fullscreenElement && !document.querySelector('.overlay')) this.close(); };

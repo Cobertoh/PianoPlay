@@ -52,7 +52,7 @@ export async function renderPlay(el, app) {
     <div class="section"><h2>My recordings</h2></div><div data-r="recs"><div class="small muted">Loading…</div></div>`;
 
   const st = app.store.data.settings;
-  const stage = new Stage($('canvas', el), { labels: st.labels === 'all' ? 'all' : 'c', theme: st.theme === 'light' ? 'light' : 'dark', showBeats: false, lookBeats: 4, keyboardRatio: 0.3, fingers: false });
+  const stage = new Stage($('canvas', el), { labels: st.labels === 'all' ? 'all' : 'c', showBeats: false, lookBeats: 4, fingers: false, handGuide: false });
   stage.setSong({ notes: [{ id: 0, t: -99, d: 0.01, m: 60, h: 'R' }], ts: [4, 4], length: 0 });
   const fit = () => { if (stage.W >= 1100) stage.setRange(21, 108); else if (stage.W >= 700) stage.setRange(36, 96); else stage.setRange(48, 84); };
   fit(); stage.setPlaying(true);
