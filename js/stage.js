@@ -3,10 +3,15 @@
 // perfectly with the keys.
 import { isBlack, midiToName } from './music.js';
 
+// Restrained palette: cool blue for the right hand, warm amber for the left.
 export const PALETTE = {
-  R: { top: '#9ff3ff', mid: '#39d0ff', bot: '#2b7bff', glow: '56,208,255', hue: 195 },
-  L: { top: '#e2b8ff', mid: '#b47bff', bot: '#7a4dff', glow: '176,120,255', hue: 268 },
-  ok: '#4ade80', bad: '#ff5d73', gold: '#ffd36b',
+  R: { top: '#b3d3f3', mid: '#78ade6', bot: '#4a86cf', glow: '120,173,230', hue: 211 },
+  L: { top: '#f2d3a1', mid: '#e0aa62', bot: '#c38536', glow: '224,170,98', hue: 34 },
+  ok: '#6ccf93', bad: '#e66a6a', gold: '#e3c278', early: '#e3c278', late: '#d99a5b',
+};
+const THEMES = {
+  dark: { bg0: '#0f1012', bg1: '#141518', lane: 'rgba(255,255,255,.055)', lane2: 'rgba(255,255,255,.025)', bar: 'rgba(255,255,255,.11)', beat: 'rgba(255,255,255,.035)', bed: '#08090a', label: 'rgba(12,13,16,.82)', miss: '#4d5058', hit: 'rgba(227,194,120,.55)' },
+  light: { bg0: '#f4f3f0', bg1: '#ebe9e4', lane: 'rgba(0,0,0,.07)', lane2: 'rgba(0,0,0,.035)', bar: 'rgba(0,0,0,.14)', beat: 'rgba(0,0,0,.05)', bed: '#2a2b2e', label: 'rgba(255,255,255,.92)', miss: '#b7b4ad', hit: 'rgba(176,130,40,.55)' },
 };
 const BLACK_OFF = { 1: -0.1, 3: 0.1, 6: -0.12, 8: 0, 10: 0.12 };
 
@@ -22,7 +27,7 @@ export class Stage {
   constructor(canvas, opts = {}) {
     this.cv = canvas;
     this.ctx = canvas.getContext('2d');
-    this.opts = Object.assign({ lookBeats: 5, minKeyW: 15, keyboardRatio: 0.24, colorMode: 'hands', labels: 'c', showBeats: true }, opts);
+    this.opts = Object.assign({ lookBeats: 5, minKeyW: 15, keyboardRatio: 0.24, colorMode: 'hands', labels: 'c', showBeats: true, theme: 'dark', fingers: true, hide: { L: false, R: false } }, opts);
     this.notes = [];
     this.beat = 0;
     this.playing = false;
@@ -33,7 +38,6 @@ export class Stage {
     this.state = new Map();        // note id -> 'hit' | 'miss'
     this.flashes = new Map();      // midi -> {kind, t}
     this.parts = [];
-    this.dust = Array.from({ length: 34 }, () => ({ x: Math.random(), y: Math.random(), s: 0.4 + Math.random() * 1.6, v: 0.02 + Math.random() * 0.06, a: Math.random() }));
     this.camPx = 0; this.focus = 60;
     this.ptrs = new Map();
     this.cb = {};
@@ -72,7 +76,10 @@ export class Stage {
   setPlaying(p) { this.playing = p; }
   setTargets(map) { this.targets = map || new Map(); this.dirty = true; }
   setLook(beats) { this.opts.lookBeats = beats; this.dirty = true; }
-  setOpt(k, v) { this.opts[k] = v; this.layout(); this.dirty = true; }
+  setOpt(k, v) { this.opts[k] = v; if (k === 'theme') this._bg = null; this.layout(); this.dirty = true; }
+  setGhost(notes) { this.ghost = notes ? [...notes].sort((a, b) => a.t - b.t) : null; this.dirty = true; }
+  setHidden(hand, hidden) { this.opts.hide = { ...this.opts.hide, [hand]: hidden }; this.dirty = true; }
+  get T() { return THEMES[this.opts.theme] || THEMES.dark; }
   markNote(id, kind) { if (kind) this.state.set(id, kind); else this.state.delete(id); }
   clearMarks() { this.state.clear(); }
 
@@ -180,15 +187,13 @@ export class Stage {
     if (!this._bg) {
       const c = document.createElement('canvas'); c.width = this.cv.width; c.height = this.cv.height;
       const g = c.getContext('2d'); g.scale(this.dpr, this.dpr);
+      const T = this.T;
       const lg = g.createLinearGradient(0, 0, 0, this.H);
-      lg.addColorStop(0, '#0a0c1d'); lg.addColorStop(0.55, '#10132b'); lg.addColorStop(1, '#1b1840');
+      lg.addColorStop(0, T.bg0); lg.addColorStop(1, T.bg1);
       g.fillStyle = lg; g.fillRect(0, 0, this.W, this.H);
-      const rg = g.createRadialGradient(this.W * 0.5, this.hitY, 10, this.W * 0.5, this.hitY, this.W * 0.75);
-      rg.addColorStop(0, 'rgba(120,90,255,.28)'); rg.addColorStop(0.5, 'rgba(60,110,255,.09)'); rg.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = rg; g.fillRect(0, 0, this.W, this.H);
-      const vg = g.createRadialGradient(this.W / 2, this.H / 2, this.H * 0.2, this.W / 2, this.H / 2, this.H * 0.9);
-      vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.45)');
-      g.fillStyle = vg; g.fillRect(0, 0, this.W, this.H);
+      const rg = g.createLinearGradient(0, this.hitY - this.H * 0.35, 0, this.hitY);
+      rg.addColorStop(0, 'rgba(255,255,255,0)'); rg.addColorStop(1, this.opts.theme === 'light' ? 'rgba(0,0,0,.035)' : 'rgba(255,255,255,.03)');
+      g.fillStyle = rg; g.fillRect(0, 0, this.W, this.hitY);
       this._bg = c;
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -214,12 +219,12 @@ export class Stage {
       if (r.black) continue;
       const x = r.x - this.camPx;
       if (x + r.w < 0 || x > W) continue;
-      if (m % 12 === 0 || m % 12 === 5) { ctx.fillStyle = m % 12 === 0 ? 'rgba(255,255,255,.075)' : 'rgba(255,255,255,.035)'; ctx.fillRect(x - 0.5, 0, 1, hitY); }
+      if (m % 12 === 0 || m % 12 === 5) { ctx.fillStyle = m % 12 === 0 ? this.T.lane : this.T.lane2; ctx.fillRect(x - 0.5, 0, 1, hitY); }
     }
-    // dust
-    for (const d of this.dust) {
-      d.y -= d.v * dt * (this.playing ? 1 : 0.3); if (d.y < 0) { d.y = 1; d.x = Math.random(); }
-      ctx.fillStyle = `rgba(190,200,255,${0.1 + 0.2 * d.a})`; ctx.fillRect(d.x * W, d.y * hitY, d.s, d.s);
+    // sustain pedal lane (right edge): where the score asks for pedal
+    if (this.song?.pedal) {
+      ctx.fillStyle = this.opts.theme === 'light' ? 'rgba(80,80,90,.18)' : 'rgba(255,255,255,.10)';
+      for (const [a, b] of this.song.pedal) { const y1 = hitY - (a - this.beat) * ppb, y2 = hitY - (b - this.beat) * ppb; if (y1 < 0 || y2 > hitY) continue; ctx.fillRect(W - 5, Math.max(0, y2), 3, Math.min(hitY, y1) - Math.max(0, y2)); }
     }
     // beat grid scrolling with the music
     if (this.opts.showBeats && this.song) {
@@ -229,7 +234,7 @@ export class Stage {
         const y = hitY - (b - this.beat) * ppb;
         if (y < 0 || y > hitY) continue;
         const bar = Math.abs(b / bl - Math.round(b / bl)) < 1e-6;
-        ctx.fillStyle = bar ? 'rgba(180,190,255,.22)' : 'rgba(180,190,255,.07)';
+        ctx.fillStyle = bar ? this.T.bar : this.T.beat;
         ctx.fillRect(0, y, W, bar ? 1.5 : 1);
       }
     }
@@ -244,13 +249,25 @@ export class Stage {
       const k = this.keyRect(m); if (!k) continue;
       const hand = p.hand || (m < 60 ? 'L' : 'R');
       const g = ctx.createLinearGradient(0, hitY, 0, hitY - this.kh * 1.6);
-      const col = p.ok === false ? '255,93,115' : p.ok === true ? '74,222,128' : (this.opts.colorMode === 'rainbow' ? null : PALETTE[hand].glow) || '120,200,255';
-      g.addColorStop(0, `rgba(${col},.55)`); g.addColorStop(1, `rgba(${col},0)`);
+      const col = p.ok === false ? '230,106,106' : p.ok === true ? '108,207,147' : (this.opts.colorMode === 'rainbow' ? null : PALETTE[hand].glow) || '120,173,230';
+      g.addColorStop(0, `rgba(${col},.32)`); g.addColorStop(1, `rgba(${col},0)`);
       ctx.fillStyle = g; ctx.fillRect(k.x, hitY - this.kh * 1.6, k.w, this.kh * 1.6);
     }
 
-    // ---- falling notes
+    // ---- ghost notes: the original score drawn as outlines when comparing a recording
     const top = this.beat + this.opts.lookBeats + 0.5;
+    if (this.ghost) {
+      ctx.save(); ctx.setLineDash([4, 3]); ctx.lineWidth = 1.2; ctx.strokeStyle = this.opts.theme === 'light' ? 'rgba(40,40,50,.45)' : 'rgba(255,255,255,.42)';
+      for (const n of this.ghost) {
+        if (n.t > top) break; if (n.t + n.d < this.beat - 0.3) continue;
+        const k = this.keyRect(n.m); if (!k || k.x + k.w < 0 || k.x > W) continue;
+        const yb = Math.min(hitY, hitY - (n.t - this.beat) * ppb), yt = hitY - (n.t + n.d - this.beat) * ppb;
+        if (yb - yt < 3) continue;
+        rr(ctx, k.x + 1.5, yt, k.w - 3, yb - yt - 2, 4); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // ---- falling notes
     const notes = this.notes;
     for (let i = 0; i < notes.length; i++) {
       const n = notes[i];
@@ -258,6 +275,7 @@ export class Stage {
       if (n.t + n.d < this.beat - 0.3) continue;
       const k = this.keyRect(n.m); if (!k) continue;
       if (k.x + k.w < 0 || k.x > W) continue;
+      if (this.opts.hide[n.h === 'L' ? 'L' : 'R']) continue;
       const dim = this.hand === 'R' ? n.h === 'L' : this.hand === 'L' ? n.h !== 'L' : false;
       const st = this.state.get(n.id);
       const yb = hitY - (n.t - this.beat) * ppb, yt = hitY - (n.t + n.d - this.beat) * ppb;
@@ -270,39 +288,32 @@ export class Stage {
       const col = this.noteColors(n);
       const fade = Math.max(0.0, Math.min(1, (top - n.t) / 1.2));
       let alpha = (dim ? 0.28 : 1) * (st === 'miss' ? 0.35 : 1) * (0.5 + 0.5 * fade);
-      if (st === 'hit') alpha *= Math.max(0, 1 - (this.beat - (n.t + 0.1)) * 1.2);
+      if (st === 'hit' || st === 'early' || st === 'late') alpha *= Math.max(0, 1 - (this.beat - (n.t + n.d)) * 1.5);
       if (alpha <= 0.01) continue;
       const isNow = n.t <= this.beat + 1e-6 && n.t + n.d > this.beat;
       ctx.save();
       ctx.globalAlpha = alpha;
       const g = ctx.createLinearGradient(0, y, 0, y + hh);
       g.addColorStop(0, col.top); g.addColorStop(0.5, col.mid); g.addColorStop(1, col.bot);
-      if (isNow && !dim) { ctx.shadowColor = col.glow ? `rgba(${col.glow},.9)` : hsl(col.hue, 100, 65); ctx.shadowBlur = 18; }
-      ctx.fillStyle = st === 'miss' ? '#6b7094' : st === 'hit' ? PALETTE.ok : g;
-      rr(ctx, x, y, w, hh, Math.min(7, w / 2.2)); ctx.fill();
+      if (isNow && !dim) { ctx.shadowColor = col.glow ? `rgba(${col.glow},.55)` : hsl(col.hue, 70, 60); ctx.shadowBlur = 10; }
+      ctx.fillStyle = st === 'miss' ? this.T.miss : st === 'hit' ? PALETTE.ok : st === 'early' ? PALETTE.early : st === 'late' ? PALETTE.late : g;
+      rr(ctx, x, y, w, hh, Math.min(5, w / 2.6)); ctx.fill();
       ctx.shadowBlur = 0;
-      // glass highlight
-      const hl = ctx.createLinearGradient(x, 0, x + w, 0);
-      hl.addColorStop(0, 'rgba(255,255,255,.38)'); hl.addColorStop(0.35, 'rgba(255,255,255,.05)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = hl; rr(ctx, x + 1, y + 1, w - 2, hh - 2, Math.min(6, w / 2.4)); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 1; rr(ctx, x + 0.5, y + 0.5, w - 1, hh - 1, Math.min(7, w / 2.2)); ctx.stroke();
-      // label
-      if (w >= 15 && hh >= 15 && !dim) {
-        ctx.fillStyle = 'rgba(8,10,30,.78)'; ctx.font = `700 ${Math.min(13, w * 0.52)}px ui-rounded, -apple-system, system-ui, sans-serif`;
+      // subtle edge highlight
+      ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(x + 1.5, y + 1.5, Math.max(1, w * 0.18), Math.max(0, hh - 3));
+      if (n.st) { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x, y, w, Math.min(3, hh)); }
+      // label: finger number (when known and enabled) or note name
+      if (w >= 14 && hh >= 15 && !dim) {
+        ctx.fillStyle = this.T.label; ctx.font = `600 ${Math.min(12, w * 0.5)}px -apple-system, system-ui, sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-        const label = n.f ? String(n.f) : midiToName(n.m, false, false);
+        const label = n.f && this.opts.fingers ? String(n.f) : midiToName(n.m, false, false);
         ctx.fillText(label, x + w / 2, y + hh - 5);
       }
       ctx.restore();
     }
 
     // ---- hit line
-    const hg = ctx.createLinearGradient(0, 0, W, 0);
-    hg.addColorStop(0, 'rgba(255,211,107,0)'); hg.addColorStop(0.5, 'rgba(255,211,107,.85)'); hg.addColorStop(1, 'rgba(255,211,107,0)');
-    ctx.fillStyle = hg; ctx.fillRect(0, hitY - 1.5, W, 3);
-    const hg2 = ctx.createLinearGradient(0, hitY - 26, 0, hitY);
-    hg2.addColorStop(0, 'rgba(255,211,107,0)'); hg2.addColorStop(1, 'rgba(255,211,107,.16)');
-    ctx.fillStyle = hg2; ctx.fillRect(0, hitY - 26, W, 26);
+    ctx.fillStyle = this.T.hit; ctx.fillRect(0, hitY - 1, W, 2);
 
     // ---- keyboard
     this._keyboard(ctx, now, activeKeys);
@@ -331,7 +342,7 @@ export class Stage {
   _keyboard(ctx, now, active) {
     const y0 = this.hitY, kh = this.kh;
     // base shadow / body
-    ctx.fillStyle = '#05060f'; ctx.fillRect(0, y0, this.W, kh + 2);
+    ctx.fillStyle = this.T.bed; ctx.fillRect(0, y0, this.W, kh + 2);
     const whites = [], blacks = [];
     for (const [m, r] of this.rects) (r.black ? blacks : whites).push([m, r]);
     for (const [m, r] of whites) {
@@ -340,15 +351,15 @@ export class Stage {
       const down = this.pressed.has(m) || (active.has(m));
       const off = down ? 3 : 0;
       const g = ctx.createLinearGradient(0, y0, 0, y0 + kh);
-      if (down) { g.addColorStop(0, '#d8dcf2'); g.addColorStop(0.6, '#eef0fb'); g.addColorStop(1, '#ffffff'); }
-      else { g.addColorStop(0, '#f4f5fd'); g.addColorStop(0.7, '#ffffff'); g.addColorStop(1, '#e6e8f4'); }
+      if (down) { g.addColorStop(0, '#d9d8d4'); g.addColorStop(0.6, '#ecebe7'); g.addColorStop(1, '#f6f5f2'); }
+      else { g.addColorStop(0, '#efeeea'); g.addColorStop(0.75, '#fbfaf8'); g.addColorStop(1, '#e4e2dd'); }
       ctx.fillStyle = g;
       rr(ctx, x + 0.8, y0 + off - 6, r.w - 1.6, kh - off + 6, 5); ctx.fill();
       // tint when active
       const p = active.get(m);
       if (p) {
         const hand = p.hand || (m < 60 ? 'L' : 'R');
-        const col = p.ok === false ? '255,93,115' : p.ok === true ? '74,222,128' : (PALETTE[hand].glow);
+        const col = p.ok === false ? '230,106,106' : p.ok === true ? '108,207,147' : (PALETTE[hand].glow);
         const tg = ctx.createLinearGradient(0, y0, 0, y0 + kh);
         tg.addColorStop(0, `rgba(${col},.85)`); tg.addColorStop(1, `rgba(${col},.25)`);
         ctx.fillStyle = tg; rr(ctx, x + 0.8, y0 + off - 6, r.w - 1.6, kh - off + 6, 5); ctx.fill();
@@ -361,13 +372,13 @@ export class Stage {
         ctx.strokeStyle = `rgba(${col},${0.9 * pulse})`; ctx.lineWidth = 2; rr(ctx, x + 1.5, y0 - 5, r.w - 3, kh + 4, 5); ctx.stroke();
       }
       const fl = this.flashes.get(m);
-      if (fl) { const a = 1 - (now - fl.t) / 450; ctx.fillStyle = (fl.kind === 'ok' ? 'rgba(74,222,128,' : 'rgba(255,93,115,') + 0.55 * a + ')'; rr(ctx, x + 0.8, y0 - 6, r.w - 1.6, kh + 6, 5); ctx.fill(); }
+      if (fl) { const a = 1 - (now - fl.t) / 450; ctx.fillStyle = (fl.kind === 'ok' ? 'rgba(108,207,147,' : 'rgba(230,106,106,') + 0.55 * a + ')'; rr(ctx, x + 0.8, y0 - 6, r.w - 1.6, kh + 6, 5); ctx.fill(); }
       // edge shading
-      ctx.fillStyle = 'rgba(30,34,70,.22)'; ctx.fillRect(x + r.w - 1.6, y0, 1, kh);
+      ctx.fillStyle = 'rgba(0,0,0,.16)'; ctx.fillRect(x + r.w - 1.6, y0, 1, kh);
       // labels
       const showAll = this.opts.labels === 'all';
       if (m % 12 === 0 || (showAll && r.w >= 16)) {
-        ctx.fillStyle = m % 12 === 0 ? '#555a85' : '#8a8fb6';
+        ctx.fillStyle = m % 12 === 0 ? '#6b6a66' : '#9a9893';
         ctx.font = `600 ${Math.min(11, r.w * 0.5)}px ui-rounded, -apple-system, system-ui, sans-serif`; ctx.textAlign = 'center';
         ctx.fillText(m % 12 === 0 ? 'C' + (Math.floor(m / 12) - 1) : midiToName(m, false, false), x + r.w / 2, y0 + kh - 8);
       }
@@ -378,17 +389,17 @@ export class Stage {
       const down = !!p;
       const h = r.h - (down ? 3 : 0);
       const g = ctx.createLinearGradient(x, 0, x + r.w, 0);
-      g.addColorStop(0, '#0b0c18'); g.addColorStop(0.5, '#2a2d4a'); g.addColorStop(1, '#0b0c18');
+      g.addColorStop(0, '#0d0d0f'); g.addColorStop(0.5, '#2a2b2f'); g.addColorStop(1, '#0d0d0f');
       ctx.fillStyle = '#000'; rr(ctx, x - 1, y0 - 7, r.w + 2, h + 8, 4); ctx.fill();
       const gv = ctx.createLinearGradient(0, y0, 0, y0 + h);
-      gv.addColorStop(0, '#2b2e50'); gv.addColorStop(0.75, '#14152a'); gv.addColorStop(1, '#05060d');
+      gv.addColorStop(0, '#2c2d31'); gv.addColorStop(0.75, '#161719'); gv.addColorStop(1, '#060607');
       ctx.fillStyle = gv; rr(ctx, x, y0 - 6, r.w, h + 6, 4); ctx.fill();
       // gloss
-      const gl = ctx.createLinearGradient(x, 0, x + r.w, 0); gl.addColorStop(0, 'rgba(255,255,255,.22)'); gl.addColorStop(0.4, 'rgba(255,255,255,.04)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+      const gl = ctx.createLinearGradient(x, 0, x + r.w, 0); gl.addColorStop(0, 'rgba(255,255,255,.14)'); gl.addColorStop(0.4, 'rgba(255,255,255,.03)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = gl; rr(ctx, x + 1.5, y0 - 5, r.w - 3, h * 0.82, 3); ctx.fill();
       if (p) {
         const hand = p.hand || (m < 60 ? 'L' : 'R');
-        const col = p.ok === false ? '255,93,115' : p.ok === true ? '74,222,128' : PALETTE[hand].glow;
+        const col = p.ok === false ? '230,106,106' : p.ok === true ? '108,207,147' : PALETTE[hand].glow;
         ctx.fillStyle = `rgba(${col},.75)`; rr(ctx, x, y0 - 6, r.w, h + 6, 4); ctx.fill();
       }
       if (this.targets.has(m) && !p) {
@@ -397,7 +408,7 @@ export class Stage {
         ctx.strokeStyle = `rgba(${col},${0.95 * pulse})`; ctx.lineWidth = 2; rr(ctx, x + 1, y0 - 5, r.w - 2, h + 4, 4); ctx.stroke();
       }
       const fl = this.flashes.get(m);
-      if (fl) { const a = 1 - (now - fl.t) / 450; ctx.fillStyle = (fl.kind === 'ok' ? 'rgba(74,222,128,' : 'rgba(255,93,115,') + 0.7 * a + ')'; rr(ctx, x, y0 - 6, r.w, h + 6, 4); ctx.fill(); }
+      if (fl) { const a = 1 - (now - fl.t) / 450; ctx.fillStyle = (fl.kind === 'ok' ? 'rgba(108,207,147,' : 'rgba(230,106,106,') + 0.7 * a + ')'; rr(ctx, x, y0 - 6, r.w, h + 6, 4); ctx.fill(); }
     }
     // keybed lip
     const lip = ctx.createLinearGradient(0, y0 - 8, 0, y0 + 2);

@@ -14,7 +14,7 @@ const savedKind = (() => { try { return localStorage.getItem('pp-import-kind'); 
 import { midiToSong, songToMidi } from './midi.js';
 import { midiToName, fmtTime } from './music.js';
 
-const iv = { tab: 'audio', find: { q: '', results: null, item: null, loading: false, link: '' }, kind: savedKind || 'piano', popts: { detail: 'normal', bpm: null, ts: null }, mode: 'arrange', samples: null, analysis: null, song: null, opts: { ...DEFAULTS }, aopts: { ...ARR_DEFAULTS }, name: '', level: 'Auto', customN: 5, busy: false, cancel: false, rec: null, yt: null, source: '' };
+const iv = { tab: 'midi', find: { q: '', results: null, item: null, loading: false, link: '' }, kind: savedKind || 'piano', popts: { detail: 'normal', bpm: null, ts: null }, mode: 'arrange', samples: null, analysis: null, song: null, opts: { ...DEFAULTS }, aopts: { ...ARR_DEFAULTS }, name: '', level: 'Auto', customN: 5, busy: false, cancel: false, rec: null, yt: null, source: '' };
 
 export function parseYouTube(url) {
   try {
@@ -62,8 +62,8 @@ function regenerate() {
 
 export function renderImport(app, el) {
   const draw = () => {
-    el.innerHTML = `<div class="head"><div><h1>Import</h1><div class="sub">Turn any song into a lesson</div></div></div>
-      <div class="seg" data-tabs>${[['audio', 'Audio'], ['record', 'Record'], ['midi', 'MIDI'], ['find', 'Find']].map(([k, t]) => `<button data-tab="${k}" class="${iv.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    el.innerHTML = `<div class="head"><div class="row"><button class="iconbtn" data-go="learn/songs" aria-label="Back">${ico('back')}</button><div><h1>Import</h1><div class="sub">Add your own pieces from MIDI, MusicXML or audio</div></div></div></div>
+      <div class="seg" data-tabs>${[['midi', 'MIDI / MusicXML'], ['audio', 'Audio'], ['record', 'Record'], ['find', 'Find']].map(([k, t]) => `<button data-tab="${k}" class="${iv.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="gap"></div><div id="tab"></div><div id="result"></div>`;
     drawTab(); drawResult();
   };
@@ -119,9 +119,9 @@ export function renderImport(app, el) {
         <div class="gap"></div><div class="note-box small"><b>Tip:</b> a quiet room and one instrument give far better sheet music. Recording a speaker adds noise, so expect to tweak the settings afterwards.</div>`;
       $('#recbtn', t)?.addEventListener('click', () => (iv.rec ? stopRec() : startRec()));
     } else if (iv.tab === 'midi') {
-      t.innerHTML = `<label class="drop">${ico('upload')}<div style="font-weight:700;font-size:17px">Choose a MIDI file</div><div class="small muted" style="margin-top:4px">.mid / .midi – the most accurate way to add a song</div><input type="file" id="f-midi" accept=".mid,.midi,audio/midi,audio/x-midi" hidden></label>
+      t.innerHTML = `<label class="drop">${ico('upload')}<div style="font-weight:700;font-size:17px">Choose a MIDI or MusicXML file</div><div class="small muted" style="margin-top:4px">.mid · .musicxml · .xml · .mxl – exact notes, the best way to add a piece</div><input type="file" id="f-midi" accept=".mid,.midi,.musicxml,.xml,.mxl,audio/midi,audio/x-midi" hidden></label>
         <div class="gap"></div><div class="note-box info small">MIDI files contain the exact notes, so sheet music and lessons come out clean. Free MIDI versions of classical pieces are easy to find (for example on IMSLP or Mutopia).</div>`;
-      $('#f-midi', t).addEventListener('change', async (e) => { const file = e.target.files[0]; if (!file) return; try { const s = midiToSong(await file.arrayBuffer(), file.name.replace(/\.[^.]+$/, '')); s.id = 'midi-' + Date.now(); iv.analysis = null; iv.samples = null; iv.saved = false; iv.name = s.title; iv.song = s; iv.source = 'midi'; iv.level = 'Auto'; applyLevel(s); drawResult(); } catch (x) { toast('Could not read MIDI: ' + x.message); } });
+      $('#f-midi', t).addEventListener('change', async (e) => { const file = e.target.files[0]; if (!file) return; try { const s = await (await import('./musicxml.js')).scoreFileToSong(await file.arrayBuffer(), file.name); s.id = 'midi-' + Date.now(); iv.analysis = null; iv.samples = null; iv.saved = false; iv.name = s.title; iv.song = s; iv.source = 'midi'; iv.level = 'Auto'; applyLevel(s); drawResult(); } catch (x) { toast('Could not read MIDI: ' + x.message); } });
     } else {
       const f = iv.find;
       const kindSeg = `<label class="l">What are you importing?</label><div class="seg" data-kind>${[['piano', 'Piano recording'], ['song', 'Any song']].map(([k, l]) => `<button data-k="${k}" class="${iv.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;

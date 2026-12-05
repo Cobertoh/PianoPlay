@@ -21,6 +21,8 @@ export class Session {
     this.latency = 0;              // seconds of input latency to compensate (mic ≈ 0.14)
     this.window = 0.3;             // judging window in seconds (play mode)
     this.mic = null;               // MicDetector when listening
+    this.strictness = 'normal';    // guided mode: 'lenient' | 'normal' | 'strict'
+    this.tol = 0.09;               // seconds: beyond this a hit counts as early/late (play mode)
     this.beat = 0; this.running = false;
     this.notes = song.notes;
     this.sorted = [...this.notes].sort((a, b) => a.t - b.t);
@@ -51,6 +53,7 @@ export class Session {
     this._started = keepPos ? this._started : false;
     this.stats = { hits: 0, misses: 0, wrong: 0, combo: 0, best: 0, total: this.practiced.length, errMs: [], steps: 0, stepsClean: 0 };
     this.res = new Map();
+    this.log = []; this.openLog = new Map(); this.pedalLog = []; this.startedAt = 0;
     this.stage.clearMarks(); this.sheet?.clearMarks();
     this.steps = stepsOf(this.notes, this.hand).map((s) => ({ ...s, need: new Set(s.notes.map((n) => n.m)), got: new Set(), mistakes: 0, done: false }));
     this.stats.steps = this.steps.length;
@@ -70,6 +73,7 @@ export class Session {
   async start() {
     await this.audio.resume();
     if (this.finished) this.reset();
+    if (!this._started) this.startedAt = performance.now();
     this._started = true;
     this.running = true; this.stage.setPlaying(true);
     this.last = performance.now();
@@ -91,6 +95,7 @@ export class Session {
     this.steps.forEach((s) => { s.got.clear(); s.done = s.t < b - 1e-6; });
     this.stepIdx = this.steps.findIndex((s) => !s.done); if (this.stepIdx < 0) this.stepIdx = this.steps.length;
     this.waiting = false; this.lastClick = Math.floor(b) - 1;
+    this.log = this.log.filter((e) => e.t < b - 0.5);
     // clear marks of notes that lie ahead of the new position
     for (const n of this.notes) if (n.t >= b - 1e-6 && this.res.has(n.id)) { this.res.delete(n.id); this.stage.markNote(n.id, null); this.sheet?.mark(n.id, null); }
     this.stage.setTargets(null);
@@ -122,7 +127,8 @@ export class Session {
     if (this.loop && next >= this.loop.b) {
       this.stopAudio();
       for (const n of this.notes) if (n.t >= this.loop.a - 1e-6 && n.t < this.loop.b) { this.res.delete(n.id); this.stage.markNote(n.id, null); this.sheet?.mark(n.id, null); }
-      this.steps.forEach((s) => { if (s.t >= this.loop.a - 1e-6 && s.t < this.loop.b) { s.done = false; s.got.clear(); } });
+      this.steps.forEach((s) => { if (s.t >= this.loop.a - 1e-6 && s.t < this.loop.b) { s.done = false; s.got.clear(); s.mistakes = 0; } });
+      this.loopRuns = (this.loopRuns || 0) + 1; this.lastLoopLog = this.log.filter((e) => e.t >= this.loop.a - 0.5); this.log = this.log.filter((e) => e.t < this.loop.a - 0.5);
       this.stepIdx = this.steps.findIndex((s) => s.t >= this.loop.a - 1e-6); if (this.stepIdx < 0) this.stepIdx = this.steps.length;
       next = this.loop.a; this.waiting = false; this._syncPtrAt(next); this.emit({ type: 'loop' });
     }
@@ -172,29 +178,68 @@ export class Session {
     this.stage.setTargets(m);
   }
   /** a key went down (touch / MIDI / microphone). time = performance.now() of the actual event */
+  /** beat position of an input event that happened at performance.now() == time (latency compensated) */
+  beatAt(time, source) {
+    const lat = source === 'mic' ? Math.max(this.latency, 0.1) : this.latency;
+    return this.beat - ((performance.now() - time) / 1000 + lat) * this.bps;
+  }
   press(m, vel = 0.75, source = 'touch', time = performance.now()) {
     const hand = m < 60 ? 'L' : 'R';
     if (this.userSound && source !== 'mic') this.voices = { ...(this.voices || {}), [m]: this.audio.noteOn(m, vel) };
     this.stage.press(m, true, hand);
     if (!this.running && this.mode !== 'watch') { this.emit({ type: 'idle-press', m }); return; }
+    if (this.running) { const e = { m, t: this.beatAt(time, source), v: vel, src: source, at: time }; this.log.push(e); this.openLog.set(m, e); }
     if (this.mode === 'learn') this._pressLearn(m, source, time);
     else if (this.mode === 'play') this._pressPlay(m, source, time);
   }
-  release(m) {
+  release(m, time = performance.now()) {
+    const e = this.openLog?.get(m); if (e) { this.openLog.delete(m); e.d = Math.max(0.02, (time - e.at) / 1000 * this.bps); }
     this.stage.release(m);
     const v = this.voices?.[m]; if (v) { v.release(); delete this.voices[m]; }
   }
+  pedalChange(down, time = performance.now()) {
+    if (!this.running) return;
+    this.pedalLog.push({ down, t: this.beatAt(time, 'midi') });
+    this.emit({ type: 'pedal', down });
+  }
   _pressLearn(m, source, time) {
     const st = this.steps[this.stepIdx]; if (!st) return;
+    const strict = this.strictness === 'strict', lenient = this.strictness === 'lenient';
     // accept presses a little before the step arrives, so playing slightly early still counts
-    const early = 0.6;
+    const early = strict ? 0.25 : lenient ? 1 : 0.6;
     if (this.beat < st.t - early) { this._wrong(m, st, false); return; }
     if (st.need.has(m) && !st.got.has(m)) {
+      // strict: all notes of a chord must go down together (within 250 ms)
+      if (strict && st.got.size && time - (st.firstAt || time) > 250) { this._resetStep(st); }
+      if (!st.got.size) st.firstAt = time;
       st.got.add(m);
       this._ok(m, st.notes.find((n) => n.m === m));
       if (st.got.size >= st.need.size) this._completeStep(st);
       else this._targets(st);
-    } else if (!st.need.has(m)) this._wrong(m, st, true);
+    } else if (!st.need.has(m)) {
+      // lenient: wrong keys only flash; strict: a wrong key also resets the chord
+      this._wrong(m, st, !lenient);
+      if (strict && st.got.size) this._resetStep(st);
+    }
+  }
+  _resetStep(st) {
+    for (const n of st.notes) if (st.got.has(n.m)) { this.res.delete(n.id); this.stage.markNote(n.id, null); this.sheet?.mark(n.id, null); }
+    st.got.clear(); st.firstAt = 0; this._targets(st);
+    this.emit({ type: 'step-reset' });
+  }
+  /** Guided mode: go back and play the previous note/chord again. */
+  repeatStep() {
+    const idx = Math.max(0, Math.min(this.stepIdx, this.steps.length) - 1);
+    const st = this.steps[idx]; if (!st) return;
+    this.seek(st.t - 0.001);
+  }
+  /** Loop the bar the playhead is in (or clear the loop). */
+  loopCurrentBar() {
+    if (this.loop) { this.setLoop(null); return null; }
+    const bar = Math.max(0, Math.floor(Math.max(0, this.beat) / this.bl + 1e-6));
+    this.setLoop(bar * this.bl, Math.min(this.song.length, (bar + 1) * this.bl));
+    this.seek(bar * this.bl);
+    return bar;
   }
   _completeStep(st) {
     st.done = true; this.waiting = false;
@@ -215,7 +260,12 @@ export class Session {
       if (d <= win && d < bd) { best = n; bd = d; }
       if (n.t > pressBeat + win + 1) break;
     }
-    if (best) { this._ok(m, best, (pressBeat - best.t) / this.bps * 1000); this.res.set(best.id, 'hit'); this.stage.markNote(best.id, 'hit'); this.sheet?.mark(best.id, 'hit'); this.stats.hits++; this._combo(true); }
+    if (best) {
+      const errMs = (pressBeat - best.t) / this.bps * 1000;
+      const kind = errMs < -this.tol * 1000 ? 'early' : errMs > this.tol * 1000 ? 'late' : 'hit';
+      this._ok(m, best, errMs); this.res.set(best.id, kind); this.stage.markNote(best.id, kind); this.sheet?.mark(best.id, 'hit'); this.stats.hits++; this._combo(true);
+      if (kind !== 'hit') { this.stats[kind] = (this.stats[kind] || 0) + 1; this.emit({ type: 'timing', kind, ms: Math.round(errMs) }); }
+    }
     else this._wrong(m, null, true);
   }
   _expire() {
@@ -250,7 +300,7 @@ export class Session {
   }
   _ok(m, note, errMs) {
     this.stage.press(m, true, note?.h === 'L' ? 'L' : 'R', true);
-    this.stage.burst(m, note?.h === 'L' ? 'L' : 'R', 14);
+    this.stage.burst(m, note?.h === 'L' ? 'L' : 'R', 5);
     if (this.mode === 'learn') { this.stats.hits++; this._combo(true); if (note) { this.res.set(note.id, 'hit'); this.stage.markNote(note.id, 'hit'); this.sheet?.mark(note.id, 'hit'); } }
     if (errMs != null) this.stats.errMs.push(errMs);
     this.emit({ type: 'ok', m, errMs });
@@ -276,6 +326,8 @@ export class Session {
     this.pause();
     if (this.mode === 'play') for (const n of this.notes) if (this.isPracticed(n) && !this.res.has(n.id)) { this.stats.misses++; }
     const e = this.stats.errMs; const avg = e.length ? e.reduce((a, b) => a + Math.abs(b), 0) / e.length : 0;
-    this.emit({ type: 'finish', mode: this.mode, hand: this.hand, accuracy: this.accuracy, stars: this.stars, stats: { ...this.stats }, avgErrMs: avg, speed: this.speed });
+    const now = performance.now();
+    for (const [m, e] of this.openLog) { e.d = Math.max(0.02, (now - e.at) / 1000 * this.bps); } this.openLog.clear();
+    this.emit({ type: 'finish', mode: this.mode, hand: this.hand, accuracy: this.accuracy, stars: this.stars, stats: { ...this.stats }, avgErrMs: avg, speed: this.speed, log: this.log.slice(), pedalLog: this.pedalLog.slice(), duration: (now - this.startedAt) / 1000 });
   }
 }

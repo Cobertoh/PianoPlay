@@ -2,27 +2,44 @@
 import { estimateDifficulty, barLength, tempoClock } from './music.js';
 
 // ---------------------------------------------------------------- Web MIDI input
+// Listens to every connected input (or one chosen device), follows hot-plugging, and reports
+// note on/off with the event's own timestamp plus the sustain pedal (CC64).
 export class MidiInput {
-  constructor() { this.access = null; this.cbs = { on: [], off: [], devices: [] }; this.names = []; }
+  constructor() { this.access = null; this.cbs = { on: [], off: [], pedal: [], devices: [] }; this.names = []; this.devices = []; this.selected = 'all'; this.pedal = false; this.lastMsg = 0; }
   static get supported() { return typeof navigator !== 'undefined' && !!navigator.requestMIDIAccess; }
-  async start() {
-    if (!MidiInput.supported) throw new Error('Web MIDI is not supported in this browser (iPhone Safari does not support it).');
-    this.access = await navigator.requestMIDIAccess();
-    const attach = () => {
-      this.names = [];
-      for (const inp of this.access.inputs.values()) { this.names.push(inp.name); inp.onmidimessage = (e) => this._msg(e); }
-      this.cbs.devices.forEach((f) => f(this.names));
-    };
-    this.access.onstatechange = attach;
-    attach();
+  async start(selected = this.selected) {
+    if (!MidiInput.supported) throw new Error('Web MIDI is not supported in this browser (iPhone Safari does not support it). Use the on-screen keys or the microphone.');
+    this.selected = selected || 'all';
+    if (!this.access) {
+      this.access = await navigator.requestMIDIAccess({ sysex: false });
+      this.access.onstatechange = () => this._attach();
+    }
+    this._attach();
     return this.names;
+  }
+  select(id) { this.selected = id || 'all'; this._attach(); }
+  _attach() {
+    if (!this.access) return;
+    this.devices = []; this.names = [];
+    for (const inp of this.access.inputs.values()) {
+      const on = inp.state !== 'disconnected';
+      this.devices.push({ id: inp.id, name: inp.name || 'MIDI input', manufacturer: inp.manufacturer || '', state: inp.state });
+      const use = on && (this.selected === 'all' || this.selected === inp.id);
+      inp.onmidimessage = use ? (e) => this._msg(e) : null;
+      if (use) this.names.push(inp.name || 'MIDI input');
+    }
+    this.cbs.devices.forEach((f) => f(this.devices, this.names));
   }
   on(ev, cb) { this.cbs[ev].push(cb); }
   _msg(e) {
     const [st, a, b] = e.data;
     const cmd = st & 0xf0;
-    if (cmd === 0x90 && b > 0) this.cbs.on.forEach((f) => f(a, b / 127));
-    else if (cmd === 0x80 || (cmd === 0x90 && b === 0)) this.cbs.off.forEach((f) => f(a));
+    // e.timeStamp shares the performance.now() clock, so timing analysis can use the real key time
+    const time = e.timeStamp || performance.now();
+    this.lastMsg = time;
+    if (cmd === 0x90 && b > 0) this.cbs.on.forEach((f) => f(a, b / 127, time));
+    else if (cmd === 0x80 || (cmd === 0x90 && b === 0)) this.cbs.off.forEach((f) => f(a, time));
+    else if (cmd === 0xb0 && a === 64) { const down = b >= 64; if (down !== this.pedal) { this.pedal = down; this.cbs.pedal.forEach((f) => f(down, time)); } }
   }
 }
 
