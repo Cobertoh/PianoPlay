@@ -82,14 +82,14 @@ export class HandRig {
       const want = (e) => absWi(e.m) - sgn * NAT[f];          // hand centre that puts finger f on its natural spot
       if (cur && beat < cur.t + Math.max(0.05, cur.d * 0.94)) {
         const age = (beat - cur.t) / bps;                     // a note matters while it is being struck, then less
-        const w = 2.2 * Math.max(0.08, 1 - age / 0.35);
+        const w = 2.6 * Math.max(0.05, 1 - age / 0.25);
         wSum += w; xSum += w * want(cur);
         if (age < 0.12 && mustT > -1) { must = { f, e: cur }; mustT = -1; }
       }
       if (nxt) {
         const toS = (nxt.t - beat) / bps;
-        if (toS < 1.2) {
-          const w = 2 / (1 + toS * 5);
+        if (toS < 0.5) {
+          const w = 2 / (1 + toS * 12);
           wSum += w; xSum += w * want(nxt);
           if (toS < mustT) { must = { f, e: nxt }; mustT = toS; }
         }
@@ -106,8 +106,8 @@ export class HandRig {
       this.hxT = hx;
     }
     if (this.hxT == null) return false;
-    spring(this.hx, this.hxT, 14, dt);
-    if (Number.isFinite(this.hx.x)) { spring(this.wx, this.hx.x, 11, dt); this.wx.x = clamp(this.wx.x, this.hx.x - 0.7, this.hx.x + 0.7); }
+    spring(this.hx, this.hxT, Math.abs(this.hxT - this.hx.x) > 3 ? 30 : 22, dt);
+    if (Number.isFinite(this.hx.x)) { spring(this.wx, this.hx.x, 16, dt); this.wx.x = clamp(this.wx.x, this.hx.x - 0.7, this.hx.x + 0.7); }
     // the hand rises a little while it travels (a leap is an arc, not a slide)
     spring(this.lift, clamp(Math.abs(this.hx.v) * 0.06, 0, 0.6), 18, dt);
     const hx = this.hx.x;

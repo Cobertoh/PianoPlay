@@ -1,3 +1,4 @@
+import { splitHands } from './fingering.js';
 // PianoPlay - Web MIDI input (keyboards) and Standard MIDI File import/export.
 import { estimateDifficulty, barLength, tempoClock } from './music.js';
 
@@ -123,6 +124,7 @@ export function midiToSong(buffer, title = 'Imported MIDI') {
     const h = useTracks ? (trackMed[n.track] >= allMed ? 'R' : 'L') : (n.m >= 60 ? 'R' : 'L');
     return { t: n.tick / mf.ppq, d: Math.max(n.dur / mf.ppq, 0.125), m: n.m, h, v: n.v };
   }).sort((a, b) => a.t - b.t || a.m - b.m);
+  if (!useTracks) splitHands(notes);   // one track for both hands: work out who plays what
   const len = Math.max(...notes.map((n) => n.t + n.d));
   notes.forEach((n, i) => (n.id = i));
   const song = { id: 'midi-' + Date.now(), title, composer: 'Imported MIDI', tempo: Math.min(Math.max(tempo, 20), 300), tempoMap: tempoMap.length > 1 ? tempoMap : undefined, ts: mf.ts, key: mf.key, notes, length: len, bars: Math.ceil(len / barLength(mf.ts)), custom: true, source: 'midi', warnings: [] };

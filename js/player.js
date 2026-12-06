@@ -10,7 +10,7 @@ import { analyze, analyzeGuided, starsFor } from './analysis.js';
 import { showReport, analyzePedal } from './report.js';
 import { DB } from './db.js';
 import { songToMidi } from './midi.js';
-import { computeHandPoses } from './fingering.js';
+import { computeHandPoses, isPitchSplit, splitHands, rebalanceHands } from './fingering.js';
 import { THEMES, THEME_KEYS, themeFor, rgb } from './themes.js';
 
 export const SPEEDS = [25, 50, 60, 75, 90, 100];
@@ -20,6 +20,9 @@ const TOL = { easy: 0.12, normal: 0.09, strict: 0.06 };
 export class Player {
   /** ctx: {mode, hand, speed, metronome, loopBars:[a,b], lesson, kind, itemId, skills, recordAs, ghost, isRecording, queue, index, sub, onClose, onNext, saveDrill} */
   constructor(app, song, ctx = {}) {
+    // imports that were cut at middle C get a proper hand assignment (both hands share the work)
+    if (song.custom && song.notes?.length > 8 && isPitchSplit(song.notes) && song.notes.some((n) => n.h === 'L') && song.notes.some((n) => n.h !== 'L')) splitHands(song.notes);
+    else if (song.notes?.length > 8) rebalanceHands(song.notes);   // one-staff passages played by both hands
     this.app = app; this.song = song; this.ctx = ctx; this.dead = false; app.player = this;
     const st = app.store.settings;
     const root = this.root = document.createElement('div');
