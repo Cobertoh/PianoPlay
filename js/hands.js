@@ -24,11 +24,12 @@ const FING = {
 };
 const THUMB = { len: 2.7, w: [1.05, 0.82, 0.7, 0.58], depth: 0.84 };
 const BLACK_DEPTH = 0.4;
-const KNUCKLE = 0.62;   // knuckle line below the front edge of the keys
+const KNUCKLE = -0.35;  // knuckle line just up on the keys (negative = above the front edge)
+const HS = 1.38;       // hand size relative to the white-key width (a real hand spans 7-8 white keys open)
 // natural fingertip spot of each finger relative to the hand centre (middle finger), toward the little finger = +
-const NAT = { 1: -2.0, 2: -1.0, 3: 0, 4: 0.95, 5: 1.8 };
+const NAT = { 1: -3.0, 2: -1.4, 3: 0, 4: 1.3, 5: 2.5 };
 // how far each fingertip can move from its natural spot [toward thumb, toward little finger]
-const REACH = { 1: [-1.2, 1.2], 2: [-1.1, 0.9], 3: [-0.9, 0.9], 4: [-0.8, 0.9], 5: [-0.7, 1.35] };
+const REACH = { 1: [-1.0, 2.2], 2: [-1.0, 1.0], 3: [-1.0, 1.0], 4: [-1.0, 0.9], 5: [-1.2, 1.0] };
 
 // exact critically damped spring step
 function spring(s, target, w, dt) {
@@ -183,9 +184,9 @@ export class HandRig {
     const rot = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
     // hand-frame layout (local, white-key widths): knuckle position, natural direction (rad from straight up), length
     const LAY = {};
-    for (let f = 2; f <= 5; f++) LAY[f] = { kx: sgn * FING[f].off, ky: FING[f].ky, a: sgn * [0, 0, -0.07, 0, 0.06, 0.15][f], L: FING[f].len, w: FING[f].w };
-    LAY[1] = { kx: -sgn * 1.25, ky: 1.75, a: -sgn * 0.42, L: THUMB.len, w: THUMB.w };
-    const REL = { 1: 0.74, 2: 0.8, 3: 0.8, 4: 0.8, 5: 0.84 };        // relaxed (slightly curved) length
+    for (let f = 2; f <= 5; f++) LAY[f] = { kx: sgn * FING[f].off * HS, ky: FING[f].ky * HS, a: sgn * [0, 0, -0.13, 0, 0.11, 0.24][f], L: FING[f].len * HS, w: FING[f].w.map((w) => w * HS) };
+    LAY[1] = { kx: -sgn * 1.3 * HS, ky: 1.55 * HS, a: -sgn * 0.85, L: THUMB.len * HS, w: THUMB.w.map((w) => w * HS) };
+    const REL = { 1: 0.8, 2: 0.74, 3: 0.72, 4: 0.73, 5: 0.78 };        // relaxed (slightly curved) length
     const tipTarget = (f) => {
       const F = this.fing[f], D0 = f === 1 ? THUMB : FING[f];
       return [G.wiX(F.x.x), y0 + kh * (D0.depth + (BLACK_DEPTH - D0.depth) * F.bk.x)];
@@ -194,22 +195,24 @@ export class HandRig {
     const play = [];
     for (let f = 1; f <= 5; f++) { const w = this.state.down.has(f) ? 1 : this.state.next.has(f) ? 0.6 : 0; if (w) play.push({ f, w, T: tipTarget(f) }); }
     const homeY = y0 + kh + (KNUCKLE - this.hy.x) * u, homeX = G.wiX(this.hx.x);
-    let fit = { x: homeX, y: homeY, a: 0 };
+    // real hands come in from the body: the wrist points toward the player, fingers fan outward
+    const base = sgn * 0.2 + Math.max(-0.25, Math.min(0.25, (homeX - G.bodyX) / (G.W || 1000) * 0.6));
+    let fit = { x: homeX, y: homeY, a: base };
     if (play.length) {
       let best = null;
-      for (let a = -0.36; a <= 0.361; a += 0.03) {
+      for (let a = base - 0.36; a <= base + 0.361; a += 0.03) {
         // with the turn fixed, the best position is the weighted mean offset
         let sx = 0, sy = 0, sw = 0;
         const P = play.map((p) => { const Ly = LAY[p.f]; const [kx, ky] = rot(Ly.kx * u, Ly.ky * u, a); const [tx, ty] = rot(Math.sin(Ly.a) * Ly.L * REL[p.f] * u, -Math.cos(Ly.a) * Ly.L * REL[p.f] * u, a); return [kx + tx, ky + ty]; });
         play.forEach((p, i) => { sx += p.w * (p.T[0] - P[i][0]); sy += p.w * (p.T[1] - P[i][1]); sw += p.w; });
         const ox = sx / sw, oy = sy / sw;
         let cost = 0; play.forEach((p, i) => { cost += p.w * ((p.T[0] - P[i][0] - ox) ** 2 + (p.T[1] - P[i][1] - oy) ** 2); });
-        cost += (a * a) * 40 * u * u + ((oy - homeY) ** 2) * 0.05;     // prefer a straight, settled hand
+        cost += ((a - base) ** 2) * 40 * u * u + ((oy - homeY) ** 2) * 0.05;     // prefer a straight, settled hand
         if (!best || cost < best.cost) best = { cost, x: ox, y: oy, a };
       }
       fit = best;
     }
-    const S = (this.fr ||= { x: { x: NaN, v: 0 }, y: { x: NaN, v: 0 }, a: { x: 0, v: 0 } });
+    const S = (this.fr ||= { x: { x: NaN, v: 0 }, y: { x: NaN, v: 0 }, a: { x: NaN, v: 0 } });
     spring(S.x, fit.x, Math.abs(fit.x - S.x.x) > 3 * u ? 30 : 20, dt);
     spring(S.y, fit.y, 14, dt);
     spring(S.a, fit.a, 12, dt);
@@ -227,9 +230,9 @@ export class HandRig {
         const T = tipTarget(f);
         // direction and distance to the key in the hand's own frame
         const [lx, ly] = rot(T[0] - K[0], T[1] - K[1], -A);
-        const want = Math.atan2(lx, -ly), spread = f === 1 ? 0.5 : 0.26;
+        const want = Math.atan2(lx, -ly), spread = f === 1 ? 0.6 : 0.3;
         ang = Ly.a + Math.max(-spread, Math.min(spread, want - Ly.a));
-        len = Math.max(L * (f === 1 ? 0.6 : 0.72), Math.min(L * 1.04, Math.hypot(lx, ly)));
+        len = Math.max(L * (f === 1 ? 0.55 : 0.58), Math.min(L * 1.02, Math.hypot(lx, ly)));
       }
       // a pressed finger curls a touch further; a lifted one extends and rises
       if (z < 0) len -= Math.min(0.3, -z) * 0.35 * u; else len += z * 0.25 * u;
@@ -240,29 +243,29 @@ export class HandRig {
       const fr = [0, 0.5 + curl * 0.18, 0.8 + curl * 0.1, 1];
       const bow = (f === 1 ? -0.3 : f === 2 ? 0.04 : f === 5 ? -0.05 : 0) * sgn;
       const pts = fr.map((t) => { const b = Math.sin(Math.PI * t) * bow * u; return [K[0] + dx * t + nx * b, K[1] + dy * t + ny * b]; });
-      const ws = Ly.w.map((w, i) => w * 1.12 * u * sc * (i === 3 ? 1 + Math.max(0, z) * 0.12 : 1));
+      const ws = Ly.w.map((w, i) => w * 1.1 * u * sc * (i === 3 ? 1 + Math.max(0, z) * 0.12 : 1));
       const T = engaged ? tipTarget(f) : [tx, ty];
       fingers.push({ f, miss: Math.hypot(tx - T[0], ty - T[1]) / u, j: pts, w: ws, dir: [ux, uy], n: [nx, ny], down: this.state.down.has(f), next: this.state.next.has(f), tip: [tx, ty] });
     }
     // 3) palm and wrist, rigid with the hand
     const k2 = fingers[1].j[0], k3 = fingers[2].j[0], k4 = fingers[3].j[0], k5 = fingers[4].j[0];
     const tb = fingers[0].j[0], tj = fingers[0].j[1];
-    const P = (lx, ly) => at(lx, ly);
+    const P = (lx, ly) => at(lx * HS, ly * HS);
     const wo = P(sgn * 1.12, 3.0), wi = P(-sgn * 1.0, 3.0);
     const palm = [
       P(sgn * (FING[2].off - 0.34), FING[2].ky + 0.1),
-      P(sgn * FING[2].off, FING[2].ky - 0.6), P(0, -0.66), P(sgn * FING[4].off, FING[4].ky - 0.6), P(sgn * FING[5].off, FING[5].ky - 0.5),
+      P(sgn * FING[2].off, FING[2].ky - 0.55), P(0, -0.6), P(sgn * FING[4].off, FING[4].ky - 0.55), P(sgn * FING[5].off, FING[5].ky - 0.45),
       P(sgn * (FING[5].off + 0.3), FING[5].ky + 0.12),
       P(sgn * 1.75, 1.6),
       wo, P(sgn * 1.12, 3.6), P(-sgn * 1.0, 3.6), wi,
-      P(-sgn * 1.67, 2.25),
-      [tj[0] - sgn * 0.2 * u, tj[1] + 0.25 * u],
-      [tj[0] + sgn * 0.3 * u, tj[1] - 0.2 * u],
+      P(-sgn * 1.6, 2.1),
+      [tj[0] - sgn * 0.2 * u * HS, tj[1] + 0.25 * u * HS],
+      [tj[0] + sgn * 0.3 * u * HS, tj[1] - 0.2 * u * HS],
     ];
     const wc = P(sgn * 0.06, 3.0);
-    const fx = wc[0] + (G.bodyX - wc[0]) * 0.16, top = P(0, 2.2);
-    const fore = [P(sgn * 1.08, 2.2), [fx + sgn * 1.22 * u, G.H + 30], [fx - sgn * 1.12 * u, G.H + 30], P(-sgn * 0.96, 2.2)];
-    void top; void tb;
+    const fx = wc[0] + (G.bodyX - wc[0]) * 0.12;
+    const fore = [P(sgn * 1.08, 2.2), [fx + sgn * 1.22 * u * HS, G.H + 30], [fx - sgn * 1.12 * u * HS, G.H + 30], P(-sgn * 0.96, 2.2)];
+    void tb;
     return { fingers, palm, fore, knuckles: [k2, k3, k4, k5] };
   }
 }

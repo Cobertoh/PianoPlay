@@ -493,7 +493,7 @@ export class Stage {
     const u = this.keyW, W = this.W, lane = this.laneH;
     const g = this.hctx, dpr = this.dpr;
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.hc.width, this.hc.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const G = { u, y0: this.hitY, kh: this.kh, H: this.H, wiX: (wi) => this.wiX(wi), bodyX: this.wiX(absWi(60)), now };
+    const G = { u, y0: this.hitY, kh: this.kh, H: this.H, W: this.W, wiX: (wi) => this.wiX(wi), bodyX: this.wiX(absWi(60)), now };
     const draws = [];
     for (const h of ['L', 'R']) {
       if (this.opts.hide[h]) continue;
