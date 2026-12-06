@@ -1,5 +1,5 @@
 // PianoPlay service worker: precache the app shell so it works offline; update in the background.
-const VERSION = 'pianoplay-v18';
+const VERSION = 'pianoplay-v19';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/ui.js', 'js/analysis.js', 'js/report.js', 'js/db.js', 'js/recorder.js', 'js/musicxml.js', 'js/skills.js', 'js/recommend.js', 'js/video.js', 'js/tasks.js', 'js/keyboard-svg.js', 'js/fingering.js', 'js/hands.js', 'js/themes.js',
   'js/content/curriculum.js', 'js/content/drills.js', 'js/content/videos.js', 'js/content/repertoire.js',

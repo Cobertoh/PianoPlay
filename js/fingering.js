@@ -219,10 +219,13 @@ export function rebalanceHands(notes) {
       const before = seg.map((n) => n.h);
       // sweeping passages: the lower half of the register goes to the left hand, the upper half to the
       // right, with the hand that is already playing keeping the notes near the middle (no flip-flopping)
-      const ms = seg.map((n) => n.m).sort((x, y) => x - y), mid = ms[Math.floor(ms.length / 2)];
+      // (the middle is taken locally, over the surrounding two beats, so each sweep is shared)
+      const ord = [...seg].sort((x, y) => x.t - y.t || x.m - y.m);
       let cur = h;
-      for (const n of [...seg].sort((x, y) => x.t - y.t || x.m - y.m)) {
-        if (n.m <= mid - 2) cur = 'L'; else if (n.m >= mid + 2) cur = 'R';
+      for (const n of ord) {
+        const near = ord.filter((x) => Math.abs(x.t - n.t) <= 2).map((x) => x.m).sort((x, y) => x - y);
+        const span = near[near.length - 1] - near[0], mid = near[Math.floor(near.length / 2)];
+        if (span > 14) { if (n.m <= mid - 2) cur = 'L'; else if (n.m >= mid + 2) cur = 'R'; } else cur = h;
         n.h = cur;
       }
       seg.forEach((n, i) => { if (n.h !== before[i]) moved++; });
