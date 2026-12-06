@@ -116,12 +116,21 @@ export function midiToSong(buffer, title = 'Imported MIDI') {
   const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
   const allMed = med(tracks.flatMap((t) => t.notes.map((n) => n.m)));
   const trackMed = tracks.map((t) => med(t.notes.map((n) => n.m)));
-  const useTracks = tracks.length >= 2 && Math.max(...trackMed) - Math.min(...trackMed) > 10;
+  // two or more tracks: the file says which hand plays what (piano MIDI is written right hand / left hand),
+  // even when both hands play in the same register, as in Liebestraum's middle-voice melody
+  const useTracks = tracks.length >= 2;
+  // which track is which hand: the higher one is the right hand (first track wins a tie, as notation software writes it)
+  const order = tracks.map((_, i) => i).sort((a, b) => trackMed[b] - trackMed[a] || a - b);
+  const trackHand = tracks.map(() => 'L');
+  if (useTracks) {
+    if (tracks.length === 2) trackHand[order[0]] = 'R';
+    else { const mid = (trackMed[order[0]] + trackMed[order[order.length - 1]]) / 2; tracks.forEach((_, i) => { trackHand[i] = trackMed[i] >= mid ? 'R' : 'L'; }); if (!trackHand.includes('R')) trackHand[order[0]] = 'R'; }
+  }
   // de-duplicate identical notes, then assign hands
   const seen = new Set(); const raw = [];
   tracks.forEach((t, ti) => t.notes.forEach((n) => { const k = n.tick + ':' + n.m; if (seen.has(k)) return; seen.add(k); raw.push({ ...n, track: ti }); }));
   const notes = raw.map((n) => {
-    const h = useTracks ? (trackMed[n.track] >= allMed ? 'R' : 'L') : (n.m >= 60 ? 'R' : 'L');
+    const h = useTracks ? trackHand[n.track] : (n.m >= 60 ? 'R' : 'L');
     return { t: n.tick / mf.ppq, d: Math.max(n.dur / mf.ppq, 0.125), m: n.m, h, v: n.v };
   }).sort((a, b) => a.t - b.t || a.m - b.m);
   if (!useTracks) splitHands(notes);   // one track for both hands: work out who plays what
