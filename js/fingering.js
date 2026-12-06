@@ -25,7 +25,8 @@ const SPAN = {
 };
 /** cost of moving between two notes a semitone distance d apart (in the right hand's direction) with fingers fa -> fb */
 function pairCost(fa, fb, d, aBlack, bBlack) {
-  if (fa === fb) return d === 0 ? 0.3 : 6 + Math.abs(d) * 0.8;   // same finger: fine to repeat a note, bad to move
+  // same finger: fine to repeat a note, bad for a step, normal for a leap (the hand jumps; bass jumps use 5 again)
+  if (fa === fb) return d === 0 ? 0.3 : Math.abs(d) >= 9 ? 2.5 : 6 + Math.abs(d) * 0.8;
   let lo = fa, hi = fb, dd = d;
   if (fa > fb) { lo = fb; hi = fa; dd = -d; }
   const [minP, minC, minR, maxR, maxC, maxP] = SPAN[`${lo}-${hi}`];
@@ -46,7 +47,7 @@ function pairCost(fa, fb, d, aBlack, bBlack) {
 function stepsOf(notes) {
   const out = []; let cur = null;
   for (const n of notes) {
-    if (cur && Math.abs(n.t - cur.t) < 0.03) cur.notes.push(n);
+    if (cur && Math.abs(n.t - cur.t) < 0.07) cur.notes.push(n);   // performed MIDI: chords are rarely exact
     else { cur = { t: n.t, notes: [n] }; out.push(cur); }
   }
   for (const s of out) s.notes.sort((a, b) => a.m - b.m);
