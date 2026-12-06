@@ -4,7 +4,7 @@
 // land. Optional hollow-hand guide shows finger placement (see fingering.js).
 import { isBlack, midiToName } from './music.js';
 import { absWi } from './fingering.js';
-import { HandRig, drawSilhouette, drawDetails } from './hands.js';
+import { HandRig } from './hands.js';
 import { THEMES, themeFor, mix, rgb, csv } from './themes.js';
 
 // right hand: ice blue, left hand: deep blue – one family, told apart by brightness
@@ -171,10 +171,8 @@ export class Stage {
     this.totalW = whites.length * this.keyW;
     const H = this.H || 400;
     // keys keep piano proportions; the hand lane (when on) sits below them
-    this.kh = this.opts.handGuide
-      ? Math.max(64, Math.min(220, H * 0.24, Math.max(this.keyW * 6.2, H * 0.14)))
-      : Math.max(64, Math.min(190, Math.max(this.keyW * 5.4, H * (this.cam ? 0.15 : 0.12))));
-    this.laneH = this.opts.handGuide ? Math.max(50, Math.min(170, this.keyW * 4.4, H * 0.24)) : 0;
+    this.kh = Math.max(64, Math.min(190, Math.max(this.keyW * 5.4, H * (this.cam ? 0.15 : 0.12))));
+    this.laneH = this.opts.handGuide ? Math.max(18, Math.min(26, this.keyW * 1.1)) : 0;
     this.hitY = H - this.kh - this.laneH;
     this.rects = new Map();
     const bw = this.keyW * 0.58, bh = this.kh * 0.63;
@@ -490,72 +488,53 @@ export class Stage {
     return { xs, bl, target, down };
   }
   _hands(ctx, now, dt) {
-    const u = this.keyW, W = this.W, lane = this.laneH;
-    const g = this.hctx, dpr = this.dpr;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.hc.width, this.hc.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const G = { u, y0: this.hitY, kh: this.kh, H: this.H, W: this.W, wiX: (wi) => this.wiX(wi), bodyX: this.wiX(absWi(60)), now };
-    const draws = [];
+    // Hand guide: a soft outline of where each hand is, and a marker for each fingertip.
+    // The finger that plays next is numbered; a finger that is down glows.
+    const u = this.keyW, y0 = this.hitY, kh = this.kh, lane = this.laneH;
     for (const h of ['L', 'R']) {
       if (this.opts.hide[h]) continue;
       const rig = this.rigs[h];
-      const ok = rig.update({ beat: this.beat, bps: Math.max(0.2, this.bps), playing: this.playing, pose: this._pose(h), active: this._active, dt: Math.max(dt, 1 / 240), now });
-      if (!ok) continue;
-      const geo = rig.geometry(G); draws.push({ h, geo, dim: this.hand !== 'both' && this.hand !== h });
-      (this._handDebug ||= {})[h] = Math.max(...geo.fingers.map((F) => F.miss));
-    }
-    if (!draws.length) return;
-    // 1) one solid silhouette of both hands, so fills and shadows never double up where parts overlap
-    const g2 = this.hctx2;
-    g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalCompositeOperation = 'source-over'; g2.clearRect(0, 0, this.hc2.width, this.hc2.height); g2.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g2.fillStyle = g2.strokeStyle = '#000';
-    for (const d of draws) drawSilhouette(g2, d.geo, 0);
-    // 2) soft shadow on the keys (image drawn off-canvas so only its shadow lands)
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const off = this.hc2.width + 50;
-    ctx.shadowColor = 'rgba(0,0,12,.34)'; ctx.shadowBlur = u * 0.8 * dpr; ctx.shadowOffsetX = off + u * 0.3 * dpr; ctx.shadowOffsetY = u * 0.6 * dpr;
-    ctx.drawImage(this.hc2, -off, 0);
-    ctx.restore();
-    // 3) smoked-glass tint so the hands read over white keys, still see-through
-    g2.setTransform(1, 0, 0, 1, 0, 0); g2.globalCompositeOperation = 'source-in'; g2.fillStyle = 'rgba(8,16,40,1)'; g2.fillRect(0, 0, this.hc2.width, this.hc2.height); g2.globalCompositeOperation = 'source-over';
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 0.34; ctx.drawImage(this.hc2, 0, 0); ctx.restore();
-    // 4) hollow outlines: a dark halo for contrast, then the light line (grown silhouette minus the silhouette)
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.hc.width, this.hc.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const line = Math.max(1.3, u * 0.06);
-    for (const d of draws) {
-      const col = this.handCol(d.h), a = d.dim ? 0.35 : 1;
-      g.save();
-      g.fillStyle = g.strokeStyle = `rgba(4,8,22,${0.55 * a})`; drawSilhouette(g, d.geo, line * 4.2);
-      g.fillStyle = g.strokeStyle = `rgba(${col},${a})`; drawSilhouette(g, d.geo, line * 2);
-      g.globalCompositeOperation = 'destination-out'; g.fillStyle = g.strokeStyle = '#000'; drawSilhouette(g, d.geo, 0);
-      g.restore();
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.hc, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    for (const d of draws) {
-      const col = this.handCol(d.h), a = d.dim ? 0.35 : 1, glow = this.gc(d.h);
-      drawDetails(ctx, d.geo, col, a, u);
-      if (d.dim) continue;
-      for (const F of d.geo.fingers) {
-        const t = F.j[3];
-        if (F.down) {
-          // the playing finger lights up from the key it presses
-          const gr = ctx.createRadialGradient(t[0], t[1], 0, t[0], t[1], u * 1.1);
-          gr.addColorStop(0, `rgba(${glow},.55)`); gr.addColorStop(1, `rgba(${glow},0)`);
-          ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(t[0], t[1], u * 1.1, 0, 6.283); ctx.fill();
-          ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = `rgba(${glow},.32)`;
-          for (let i = 2; i < 3; i++) { ctx.lineWidth = F.w[i] * 0.86; ctx.beginPath(); ctx.moveTo(F.j[i][0], F.j[i][1]); ctx.lineTo(F.j[i + 1][0], F.j[i + 1][1]); ctx.stroke(); }
-          ctx.restore();
+      if (!rig.update({ beat: this.beat, bps: Math.max(0.2, this.bps), playing: this.playing, active: this._active, dt: Math.max(dt, 1 / 240), now })) continue;
+      const dim = this.hand !== 'both' && this.hand !== h, a = dim ? 0.3 : 1;
+      const col = this.gc(h), light = this.handCol(h);
+      const tips = [1, 2, 3, 4, 5].map((f) => {
+        const F = rig.fing[f], depth = (f === 1 ? 0.84 : f === 5 ? 0.78 : 0.72) + ((f === 1 ? 0.55 : 0.45) - (f === 1 ? 0.84 : f === 5 ? 0.78 : 0.72)) * F.bk.x;
+        return { f, x: this.wiX(F.x.x), y: y0 + kh * depth + Math.max(0, -F.z.x) * 3 - Math.max(0, F.z.x) * 4, down: rig.state.down.has(f), next: rig.state.next.has(f) };
+      });
+      // the hand's area: from its outermost fingertips, over the front of the keys, into the strip below
+      const xs = tips.map((t) => t.x), x0 = Math.min(...xs) - u * 0.55, x1 = Math.max(...xs) + u * 0.55;
+      const top = y0 + kh * 0.4, bot = y0 + kh + lane - 3;
+      ctx.save();
+      ctx.globalAlpha = a;
+      const g = ctx.createLinearGradient(0, top, 0, bot);
+      g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(0.45, `rgba(${col},.12)`); g.addColorStop(1, `rgba(${col},.22)`);
+      ctx.fillStyle = g; rr(ctx, x0, top, x1 - x0, bot - top, Math.min(14, u * 0.6)); ctx.fill();
+      ctx.strokeStyle = `rgba(${light},.55)`; ctx.lineWidth = 1.4; ctx.stroke();
+      // hand label in the strip under the keys
+      ctx.fillStyle = `rgba(${light},.9)`; ctx.font = `600 ${Math.max(10, Math.min(12, lane * 0.5))}px -apple-system, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(h === 'L' ? 'Left hand' : 'Right hand', (x0 + x1) / 2, y0 + kh + lane / 2);
+      // fingertips
+      const r = Math.max(6.5, Math.min(11, u * 0.36));
+      for (const t of tips) {
+        ctx.beginPath(); ctx.arc(t.x, t.y, t.down || t.next ? r : r * 0.55, 0, 6.283);
+        if (t.down) {
+          ctx.shadowColor = `rgba(${col},.95)`; ctx.shadowBlur = 14; ctx.fillStyle = `rgba(${col},.95)`; ctx.fill(); ctx.shadowBlur = 0;
+        } else if (t.next) {
+          ctx.fillStyle = 'rgba(6,10,22,.85)'; ctx.fill();
+          const pulse = 0.6 + 0.4 * Math.sin(now / 160);
+          ctx.strokeStyle = `rgba(${col},${pulse})`; ctx.lineWidth = 2; ctx.stroke();
+        } else {
+          ctx.fillStyle = `rgba(${col},.45)`; ctx.fill(); ctx.strokeStyle = 'rgba(6,10,22,.55)'; ctx.lineWidth = 1; ctx.stroke();
         }
-        if (F.next || F.down) {
-          // finger number on the fingertip
-          const r = Math.max(5.5, u * 0.26);
-          ctx.beginPath(); ctx.arc(t[0], t[1], r, 0, 6.283);
-          ctx.fillStyle = F.down ? `rgba(${glow},.95)` : 'rgba(6,10,22,.82)'; ctx.fill();
-          ctx.strokeStyle = `rgba(${col},.95)`; ctx.lineWidth = 1.2; ctx.stroke();
-          if (r >= 5) { ctx.fillStyle = F.down ? '#06102a' : '#fff'; ctx.font = `700 ${Math.max(8, Math.round(r * 1.1))}px -apple-system, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(F.f), t[0], t[1] + 0.5); ctx.textBaseline = 'alphabetic'; }
+        if (t.down || t.next) {
+          ctx.fillStyle = t.down ? '#07101f' : '#fff';
+          ctx.font = `700 ${Math.round(r * 1.15)}px -apple-system, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(String(t.f), t.x, t.y + 0.5);
         }
       }
+      ctx.restore();
+      ctx.textBaseline = 'alphabetic';
     }
-    // fade the forearms into the bottom edge
-    if (lane) { const fg = ctx.createLinearGradient(0, this.H - lane * 0.5, 0, this.H); fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, 'rgba(0,0,0,.92)'); ctx.fillStyle = fg; ctx.fillRect(0, this.H - lane * 0.5, W, lane * 0.5); }
   }
+
 }

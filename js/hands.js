@@ -27,9 +27,9 @@ const BLACK_DEPTH = 0.4;
 const KNUCKLE = -0.35;  // knuckle line just up on the keys (negative = above the front edge)
 const HS = 1.38;       // hand size relative to the white-key width (a real hand spans 7-8 white keys open)
 // natural fingertip spot of each finger relative to the hand centre (middle finger), toward the little finger = +
-const NAT = { 1: -3.0, 2: -1.4, 3: 0, 4: 1.3, 5: 2.5 };
+const NAT = { 1: -2.1, 2: -1.0, 3: 0, 4: 1.0, 5: 2.0 };
 // how far each fingertip can move from its natural spot [toward thumb, toward little finger]
-const REACH = { 1: [-1.0, 2.2], 2: [-1.0, 1.0], 3: [-1.0, 1.0], 4: [-1.0, 0.9], 5: [-1.2, 1.0] };
+const REACH = { 1: [-1.4, 1.6], 2: [-1.1, 1.0], 3: [-1.0, 1.0], 4: [-1.0, 1.0], 5: [-0.8, 1.6] };
 
 // exact critically damped spring step
 function spring(s, target, w, dt) {
