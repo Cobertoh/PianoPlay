@@ -24,8 +24,13 @@ const FING = {
   4: { off: 0.95, mcpY: 0.12, len: [1.42, 0.9, 0.72], w: [0.58, 0.51, 0.45], reach: 0.73 },
   5: { off: 1.8, mcpY: 0.36, len: [1.16, 0.78, 0.66], w: [0.5, 0.45, 0.41], reach: 0.81 },
 };
-const THUMB = { len: [1.3, 1.0, 0.82], w: [0.86, 0.7, 0.6] };
+const THUMB = { len: [1.55, 1.12, 0.9], w: [0.86, 0.7, 0.6] };
 const BLACK_REACH = 0.47;
+// natural fingertip spot of each finger relative to the hand centre (middle finger), toward the little finger = +
+const NAT = { 1: -2.0, 2: -1.0, 3: 0, 4: 0.95, 5: 1.8 };
+// how far each fingertip can move from its natural spot [toward thumb, toward little finger]
+// (a comfortable large hand: about an octave from thumb to little finger)
+const REACH = { 1: [-1.2, 1.2], 2: [-1.1, 0.9], 3: [-0.9, 0.9], 4: [-0.8, 0.9], 5: [-0.7, 1.35] };
 
 // exact critically damped spring step
 function spring(s, target, w, dt) {
@@ -49,13 +54,20 @@ function solveFinger(L, c, D, Z, st) {
     const lam = 0.02, A = j11 * j11 + j21 * j21 + lam, B = j11 * j12 + j21 * j22, C = j12 * j12 + j22 * j22 + lam;
     const g1 = j11 * ex + j21 * ey, g2 = j12 * ex + j22 * ey, det = A * C - B * B;
     if (Math.abs(det) < 1e-9) break;
-    a = clamp(a + (C * g1 - B * g2) / det, -0.45, 1.3);
-    b = clamp(b + (A * g2 - B * g1) / det, 0.04, 1.5);
+    a = clamp(a + (C * g1 - B * g2) / det, -0.7, 1.45);
+    b = clamp(b + (A * g2 - B * g1) / det, 0.04, 1.75);
   }
   st.a = a; st.b = b;
   const pts = [[0, 0]]; let x = 0, y = 0, th = a;
   for (let i = 0; i < L.length; i++) { x += L[i] * Math.cos(th); y -= L[i] * Math.sin(th); pts.push([x, y]); th += i === 0 ? b : b * c; }
   return pts;
+}
+
+/** make sure a solved chain ends exactly on its target: spread any remaining error along the joints */
+function land(j, tx, ty) {
+  const ex = tx - j[3][0], ey = ty - j[3][1];
+  if (Math.abs(ex) + Math.abs(ey) < 0.5) return j;
+  return j.map((p, i) => { const w = Math.pow(i / 3, 1.4); return [p[0] + ex * w, p[1] + ey * w, p[2]]; });
 }
 
 export class HandRig {
@@ -80,62 +92,121 @@ export class HandRig {
   slotOf(f) { return this.side === 'R' ? f - 1 : 5 - f; }
 
   /**
-   * Advance the rig. st: {beat, bps, playing, pose:{xs,bl}, active:Set, dt, now}
+   * Advance the rig. st: {beat, bps, playing, active:Set, dt, now}
    * Positions are kept in white-key-index space so the camera can pan freely.
+   *
+   * The hand goes to the notes; fingers never stretch beyond what a real hand can reach. A held
+   * note whose key is out of reach after the hand moves on is released (the pedal keeps it sounding),
+   * which is what pianists do in wide arpeggios like Liebestraum.
    */
   update(st) {
-    const { beat, bps, dt, pose } = st;
+    const { beat, bps, dt } = st, sgn = this.sgn;
     const S = this.state; S.down = new Set(); S.next = new Set();
-    let hxSum = 0, hxN = 0, fwd = 0, fwdN = 0;
+    // 1) where does the hand need to be? weighted by how soon each note comes
+    let wSum = 0, xSum = 0, must = null, mustT = Infinity;
+    const info = {};
     for (let f = 1; f <= 5; f++) {
-      const F = this.fing[f], ev = F.ev, s = this.slotOf(f);
-      // current (last started) and next event via binary search
+      const ev = this.fing[f].ev;
       let lo = 0, hi = ev.length;
       while (lo < hi) { const mid = (lo + hi) >> 1; if (ev[mid].t <= beat + 1e-3) lo = mid + 1; else hi = mid; }
       const cur = ev[lo - 1], nxt = ev[lo];
-      const sounding = cur && beat < cur.t + Math.max(0.05, cur.d * 0.94);
-      let tx = pose ? pose.xs[s] : NaN, bk = pose && pose.bl[s] ? 1 : 0, tz = 0.3;
-      if (sounding) {
-        tx = absWi(cur.m); bk = isBlack(cur.m) ? 1 : 0;
-        const keyDown = st.active?.has(cur.m) || (st.playing && beat > cur.t - 0.01);
-        tz = keyDown ? -0.26 : 0.04;                    // held down, or resting on the key ready to play
-        if (keyDown) S.down.add(f); else S.next.add(f);
-      } else if (nxt) {
-        const toS = (nxt.t - beat) / bps;               // seconds until this finger plays
-        const freeFrom = cur ? cur.t + cur.d : nxt.t - 4;
-        const lead = clamp(((nxt.t - freeFrom) / bps) * 0.85, 0.09, 0.5);
-        if (toS < lead) {
-          tx = absWi(nxt.m); bk = isBlack(nxt.m) ? 1 : 0; S.next.add(f);
-          const k = 1 - toS / lead;                      // 0 -> 1 as the strike approaches
-          const lift = 0.62 * Math.min(1, lead / 0.3);
-          tz = k < 0.62 ? 0.3 + lift * Math.sin((k / 0.62) * Math.PI / 2) : (0.3 + lift) * Math.pow(1 - (k - 0.62) / 0.38, 1.6);
+      info[f] = { cur, nxt };
+      const want = (e) => absWi(e.m) - sgn * NAT[f];          // hand centre that puts finger f on its natural spot
+      if (cur && beat < cur.t + Math.max(0.05, cur.d * 0.94)) {
+        const age = (beat - cur.t) / bps;                     // a note matters while it is being struck, then less
+        const w = 2.2 * Math.max(0.08, 1 - age / 0.35);
+        wSum += w; xSum += w * want(cur);
+        if (age < 0.12 && mustT > -1) { must = { f, e: cur }; mustT = -1; }
+      }
+      if (nxt) {
+        const toS = (nxt.t - beat) / bps;
+        if (toS < 1.2) {
+          const w = 2 / (1 + toS * 5);
+          wSum += w; xSum += w * want(nxt);
+          if (toS < mustT) { must = { f, e: nxt }; mustT = toS; }
         }
       }
-      if (!Number.isFinite(tx)) continue;
-      // breathing: a finger that isn't playing drifts very slightly
-      if (!S.down.has(f)) tz += 0.05 * Math.sin(st.now / 640 + this.phase + f * 1.7);
-      spring(F.x, tx, 32, dt);
+    }
+    if (wSum) {
+      let hx = xSum / wSum;
+      // the soonest note must be reachable: clamp the hand into that finger's reach
+      if (must) {
+        const k = absWi(must.e.m), [r0, r1] = REACH[must.f];
+        const lo = k - sgn * (NAT[must.f] + r0), hi = k - sgn * (NAT[must.f] + r1);
+        hx = clamp(hx, Math.min(lo, hi), Math.max(lo, hi));
+      }
+      this.hxT = hx;
+    }
+    if (this.hxT == null) return false;
+    spring(this.hx, this.hxT, 14, dt);
+    if (Number.isFinite(this.hx.x)) spring(this.wx, this.hx.x, 6, dt);
+    // the hand rises a little while it travels (a leap is an arc, not a slide)
+    spring(this.lift ||= { x: 0, v: 0 }, clamp(Math.abs(this.hx.v) * 0.06, 0, 0.6), 18, dt);
+    const hx = this.hx.x;
+    // 2) each finger: play, prepare, or rest - always within reach of where the hand actually is
+    let fwd = 0, fwdN = 0;
+    for (let f = 1; f <= 5; f++) {
+      const F = this.fing[f], { cur, nxt } = info[f];
+      const nat = hx + sgn * NAT[f], [r0, r1] = REACH[f];
+      const e0 = hx + sgn * (NAT[f] + r0), e1 = hx + sgn * (NAT[f] + r1), lo = Math.min(e0, e1), hi = Math.max(e0, e1);
+      const reach = (k) => clamp(k, lo, hi);
+      const inReach = (k) => k >= lo - 0.25 && k <= hi + 0.25;
+      let tx = nat, bk = 0, tz = 0.32, engaged = false;
+      const sounding = cur && beat < cur.t + Math.max(0.05, cur.d * 0.94);
+      if (sounding && inReach(absWi(cur.m))) {
+        tx = reach(absWi(cur.m)); bk = isBlack(cur.m) ? 1 : 0; engaged = true;
+        const keyDown = st.active?.has(cur.m) || (st.playing && beat > cur.t - 0.01);
+        tz = keyDown ? -0.26 : 0.04;
+        if (keyDown) S.down.add(f); else S.next.add(f);
+      } else if (nxt) {
+        const toS = (nxt.t - beat) / bps;
+        const freeFrom = cur ? cur.t + cur.d : nxt.t - 4;
+        const lead = clamp(((nxt.t - Math.min(freeFrom, nxt.t)) / bps) * 0.85, 0.09, 0.5);
+        if (toS < lead) {
+          tx = reach(absWi(nxt.m)); bk = isBlack(nxt.m) ? 1 : 0; S.next.add(f); engaged = true;
+          const k = 1 - toS / lead;
+          const lift = 0.62 * Math.min(1, lead / 0.3);
+          tz = k < 0.62 ? 0.32 + lift * Math.sin((k / 0.62) * Math.PI / 2) : (0.32 + lift) * Math.pow(1 - (k - 0.62) / 0.38, 1.6);
+        }
+      }
+      if (!S.down.has(f)) tz += 0.05 * Math.sin(st.now / 640 + this.phase + f * 1.7) + this.lift.x * 0.6;
+      // follow the hand tightly so fingers never trail behind a moving hand
+      F.tx = tx; F.tbk = bk; F.tz = tz;
+      spring(F.x, tx, engaged ? 34 : 26, dt);
       spring(F.z, tz, tz < F.z.x ? 60 : 24, dt);
       spring(F.bk, bk, 26, dt);
-      if (f > 1) {
-        hxSum += tx - this.sgn * FING[f].off; hxN++;
-        // fingers on black keys pull the whole hand in toward the fallboard
-        fwd += bk; fwdN++;
+      if (f > 1 && engaged) { fwd += bk; fwdN++; }
+    }
+    // move the hand in toward the fallboard exactly as far as the engaged fingers need (black keys, wide reaches)
+    const khu = this._khu || 5.4; let need = 0;
+    for (let f = 2; f <= 5; f++) {
+      const F = this.fing[f]; if (!S.down.has(f) && !S.next.has(f)) continue;
+      const D0 = FING[f], sum = (D0.len[0] + D0.len[1] + D0.len[2]) * 0.93;
+      const dx = F.tx - (this.hxT + sgn * D0.off), dz = ZK + this.lift.x + 0.26;
+      const tipRel = khu * (D0.reach + (BLACK_REACH - D0.reach) * F.tbk);
+      const room = sum * sum - dz * dz - dx * dx;
+      const dyMax = room > 0 ? Math.sqrt(room) : 0;
+      need = Math.max(need, khu + 0.75 + D0.mcpY - tipRel - dyMax);
+    }
+    { // thumb
+      const F = this.fing[1];
+      if (S.down.has(1) || S.next.has(1)) {
+        const sum = (THUMB.len[0] + THUMB.len[1] + THUMB.len[2]) * 0.93, dx = F.tx - (this.hxT - sgn * 0.95), dz = 1.05 + this.lift.x + 0.26;
+        const room = sum * sum - dz * dz - dx * dx, dyMax = room > 0 ? Math.sqrt(room) : 0;
+        need = Math.max(need, khu + 0.75 + 1.55 - khu * (0.8 + (0.55 - 0.8) * F.tbk) - dyMax);
       }
     }
-    if (hxN) spring(this.hx, hxSum / hxN, 11, dt);
-    spring(this.hy, fwdN ? Math.min(1, (fwd / fwdN) * 1.6) * 0.9 : 0, 7, dt);
-    if (Number.isFinite(this.hx.x)) spring(this.wx, this.hx.x, 5.2, dt);
+    spring(this.hy, clamp(Math.max(need, fwdN ? (fwd / fwdN) * 0.5 : 0), 0, 2.4), 20, dt);
     return Number.isFinite(this.hx.x);
   }
 
   /** Build the projected geometry. G: {u, y0, kh, H, wiX(wi), bodyX, now} */
   geometry(G) {
-    const u = G.u, sgn = this.sgn, y0 = G.y0, kh = G.kh;
+    const u = G.u, sgn = this.sgn, y0 = G.y0, kh = G.kh; this._khu = kh / u;
     const breathe = Math.sin(G.now / 1100 + this.phase);
     const hxPx = G.wiX(this.hx.x), wxPx = G.wiX(this.wx.x) + (G.bodyX - G.wiX(this.wx.x)) * 0.1;
     const mcpY = y0 + kh + 0.75 * u - this.hy.x * u + breathe * 0.04 * u;
-    const zK = (ZK + breathe * 0.03) * u;
+    const zK = (ZK + breathe * 0.03 + (this.lift?.x || 0)) * u;
     const P = (x, y, z) => [x, y - z * TILT, z];
     const fingers = [];
     for (let f = 2; f <= 5; f++) {
@@ -146,23 +217,27 @@ export class HandRig {
       const tipY = y0 + kh * (D0.reach + (BLACK_REACH - D0.reach) * F.bk.x) + Math.max(0, tipZ) * TILT * 0.9;
       const dx = tipX - mx, dy = tipY - my, Dp = Math.hypot(dx, dy) || 1, ux = dx / Dp, uy = dy / Dp;
       let L = D0.len.map((l) => l * u); const sum = L[0] + L[1] + L[2], dist = Math.hypot(Dp, tipZ - zK);
-      if (dist > sum * 0.97) L = L.map((l) => l * dist / (sum * 0.97));   // a long reach straightens and stretches slightly
+      if (dist > sum * 0.97) L = L.map((l) => l * Math.min(1.08, dist / (sum * 0.97)));
       const pts = solveFinger(L, 0.72, Dp, tipZ - zK, F.ik);
-      const j = pts.map(([s, h]) => P(mx + ux * s, my + uy * s, zK + h));
-      fingers.push({ f, j, w: D0.w.map((w) => w * u), tip: [tipX, tipY], down: this.state.down.has(f), next: this.state.next.has(f), dir: [ux, uy] });
+      const j0 = pts.map(([s, h]) => P(mx + ux * s, my + uy * s, zK + h));
+      const miss = Math.hypot(j0[3][0] - tipX, j0[3][1] - (tipY - tipZ * TILT)) / u;
+      const j = land(j0, tipX, tipY - tipZ * TILT);
+      fingers.push({ f, miss, j, w: D0.w.map((w) => w * u), tip: [tipX, tipY], down: this.state.down.has(f), next: this.state.next.has(f), dir: [ux, uy] });
     }
     // thumb from the base of the palm, bowing outward
     {
       const F = this.fing[1];
-      const cx = hxPx - sgn * 0.55 * u, cy = mcpY + 2.7 * u, cz = 1.0 * u;
-      const tipZ = F.z.x * u, tipX = G.wiX(F.x.x), tipY = y0 + kh * (0.82 + (0.55 - 0.82) * F.bk.x) + Math.max(0, tipZ) * TILT * 0.9;
+      const cx = hxPx - sgn * 0.95 * u, cy = mcpY + 1.55 * u, cz = (1.05 + (this.lift?.x || 0)) * u;
+      const tipZ = F.z.x * u, tipX = G.wiX(F.x.x), tipY = y0 + kh * (0.8 + (0.55 - 0.8) * F.bk.x) + Math.max(0, tipZ) * TILT * 0.9;
       const dx = tipX - cx, dy = tipY - cy, Dp = Math.hypot(dx, dy) || 1, ux = dx / Dp, uy = dy / Dp;
       let L = THUMB.len.map((l) => l * u); const sum = L[0] + L[1] + L[2], dist = Math.hypot(Dp, tipZ - cz);
-      if (dist > sum * 0.97) L = L.map((l) => l * dist / (sum * 0.97));
+      if (dist > sum * 0.97) L = L.map((l) => l * Math.min(1.08, dist / (sum * 0.97)));
       const pts = solveFinger(L, 0.55, Dp, tipZ - cz, F.ik);
       const S = pts[pts.length - 1][0] || 1;
-      const j = pts.map(([s, h]) => { const b = -sgn * 0.5 * u * Math.sin(Math.PI * Math.min(1, s / S)); return P(cx + ux * s - uy * b, cy + uy * s + ux * b, cz + h); });
-      fingers.unshift({ f: 1, j, w: THUMB.w.map((w) => w * u), tip: [tipX, tipY], down: this.state.down.has(1), next: this.state.next.has(1), dir: [ux, uy] });
+      const j0 = pts.map(([s, h]) => { const b = -sgn * 0.5 * u * Math.sin(Math.PI * Math.min(1, s / S)); return P(cx + ux * s - uy * b, cy + uy * s + ux * b, cz + h); });
+      const miss = Math.hypot(j0[3][0] - tipX, j0[3][1] - (tipY - tipZ * TILT)) / u;
+      const j = land(j0, tipX, tipY - tipZ * TILT);
+      fingers.unshift({ f: 1, miss, j, w: THUMB.w.map((w) => w * u), tip: [tipX, tipY], down: this.state.down.has(1), next: this.state.next.has(1), dir: [ux, uy] });
     }
     // palm outline (screen space), knuckles to wrist
     const k = (f) => fingers.find((x) => x.f === f).j[0];

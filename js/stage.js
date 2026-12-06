@@ -16,6 +16,7 @@ const T = { lane: 'rgba(255,255,255,.05)', lane2: 'rgba(255,255,255,.022)', bar:
 const BLACK_OFF = { 1: -0.1, 3: 0.1, 6: -0.12, 8: 0, 10: 0.12 };
 const HANDCOL = { R: '196,222,255', L: '122,154,255' };
 
+const hslRgb = (h) => { const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (0.62 - 0.53 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); }; return `${f(0)},${f(8)},${f(4)}`; };
 const hsl = (h, s, l, a = 1) => `hsla(${h},${s}%,${l}%,${a})`;
 function rr(ctx, x, y, w, h, r) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -268,8 +269,16 @@ export class Stage {
       else if (st === 'early') ctx.fillStyle = PALETTE.early;
       else if (st === 'late') ctx.fillStyle = PALETTE.late;
       else { const g = ctx.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, col.mid); g.addColorStop(0.5, col.top); g.addColorStop(1, col.mid); ctx.fillStyle = g; }
-      if (!dim && col.glow && (isNow || st === 'hit')) { ctx.shadowColor = `rgba(${col.glow},.9)`; ctx.shadowBlur = 16; }
-      else if (!dim && col.glow) { ctx.shadowColor = `rgba(${col.glow},.35)`; ctx.shadowBlur = 6; }
+      const gc = col.glow || (col.hue != null ? hslRgb(col.hue) : null);
+      if (!dim && gc && st !== 'miss') {
+        // soft halo: additive light around every note, brighter and wider while it sounds
+        const on = isNow || st === 'hit', d = this.dpr || 1;
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        ctx.shadowColor = `rgba(${gc},${on ? 1 : 0.75})`; ctx.shadowBlur = (on ? 46 : 32) * d;
+        ctx.fillStyle = `rgba(${gc},${on ? 0.6 : 0.4})`; rr(ctx, x, y, w, hh, rad); ctx.fill();
+        ctx.shadowBlur = (on ? 12 : 6) * d; ctx.shadowColor = `rgba(${gc},${on ? 0.9 : 0.5})`; ctx.fill();
+        ctx.restore();
+      }
       rr(ctx, x, y, w, hh, rad); ctx.fill();
       ctx.shadowBlur = 0;
       ctx.strokeStyle = col.edge; ctx.lineWidth = 1; rr(ctx, x + 0.5, y + 0.5, w - 1, hh - 1, rad); ctx.stroke();
@@ -412,7 +421,8 @@ export class Stage {
       const rig = this.rigs[h];
       const ok = rig.update({ beat: this.beat, bps: Math.max(0.2, this.bps), playing: this.playing, pose: this._pose(h), active: this._active, dt: Math.max(dt, 1 / 240), now });
       if (!ok) continue;
-      draws.push({ h, geo: rig.geometry(G), dim: this.hand !== 'both' && this.hand !== h });
+      const geo = rig.geometry(G); draws.push({ h, geo, dim: this.hand !== 'both' && this.hand !== h });
+      (this._handDebug ||= {})[h] = Math.max(...geo.fingers.map((F) => F.miss));
     }
     if (!draws.length) return;
     // 1) one solid silhouette of both hands, so fills and shadows never double up where parts overlap
