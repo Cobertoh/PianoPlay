@@ -149,7 +149,8 @@ export function isPitchSplit(notes) {
 export function splitHands(notes) {
   const sorted = [...notes].sort((a, b) => a.t - b.t || a.m - b.m);
   const ps = sorted.map((n) => n.m).sort((a, b) => a - b);
-  let L = Math.min(52, ps[Math.floor(ps.length * 0.2)] ?? 48), R = Math.max(67, ps[Math.floor(ps.length * 0.8)] ?? 72);   // running hand centres
+  let L = ps[Math.floor(ps.length * 0.2)] ?? 48, R = ps[Math.floor(ps.length * 0.8)] ?? 72;   // running hand centres
+  if (R - L < 9) { const c = (L + R) / 2; L = c - 4.5; R = c + 4.5; }
   const held = { L: [], R: [] }, last = { L: null, R: null };
   for (const st of stepsOf(sorted)) {
     for (const h of ['L', 'R']) held[h] = held[h].filter((n) => n.t + n.d > st.t + 0.05);
