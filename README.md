@@ -30,13 +30,13 @@ has its own colours within it. Notes shift colour as they fall, glow, shimmer, a
 they sound; a glowing line runs along the keys with flares and rising embers where notes land. The
 rest of the app is minimal black / dark blue / white.
 
-**Hand guide** (`js/fingering.js`, `js/hands.js`): live, see-through human hands above the keys.
-Each hand is a small 3D skeleton (palm, three-jointed fingers, thumb) solved with inverse kinematics,
-so fingers stay curved and press *down* into keys instead of sliding over them. Between notes the
-hand glides to its next position with the wrist trailing, the next finger moves over its key and lifts
-before it drops, held keys stay down, the hand moves in toward the fallboard for black keys, and a slow
-breathing motion keeps it alive while waiting. The finger number sits on the fingertip. Uses the
-score's fingering where it exists, otherwise a suggested five-finger-position fingering. Toggle with the ✋ button.
+**Hand guide** (`js/fingering.js`, `js/hands.js`): live, see-through human hands drawn the way you see
+your own at the piano – long tapered fingers with joints and nails reaching up the keys from knuckles at
+the front edge, palm and wrist below. The hand glides to where the coming notes are (never stretching
+past a real hand's reach), the next finger moves over its key and lifts before it drops, held keys stay
+down, out-of-reach held notes are released (the pedal sustains them), free fingers rest relaxed, and
+the hand moves up the keys for black keys. The finger number sits on the fingertip. Uses the score's
+fingering where it exists, otherwise a suggested five-finger-position fingering. Toggle with the ✋ button.
 
 **Analysis** (`js/analysis.js`) is computed only from real input vs. the score: matched, wrong-key,
 missed and extra notes; early/late beyond a tolerance; mean/SD timing error (rushing/dragging);

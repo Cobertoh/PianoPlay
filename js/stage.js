@@ -171,7 +171,9 @@ export class Stage {
     this.totalW = whites.length * this.keyW;
     const H = this.H || 400;
     // keys keep piano proportions; the hand lane (when on) sits below them
-    this.kh = Math.max(64, Math.min(190, Math.max(this.keyW * 5.4, H * (this.cam ? 0.15 : 0.12))));
+    this.kh = this.opts.handGuide
+      ? Math.max(64, Math.min(220, H * 0.24, Math.max(this.keyW * 6.2, H * 0.14)))
+      : Math.max(64, Math.min(190, Math.max(this.keyW * 5.4, H * (this.cam ? 0.15 : 0.12))));
     this.laneH = this.opts.handGuide ? Math.max(50, Math.min(170, this.keyW * 4.4, H * 0.24)) : 0;
     this.hitY = H - this.kh - this.laneH;
     this.rects = new Map();
@@ -545,7 +547,7 @@ export class Stage {
         }
         if (F.next || F.down) {
           // finger number on the fingertip
-          const r = Math.max(6, u * 0.3);
+          const r = Math.max(5.5, u * 0.26);
           ctx.beginPath(); ctx.arc(t[0], t[1], r, 0, 6.283);
           ctx.fillStyle = F.down ? `rgba(${glow},.95)` : 'rgba(6,10,22,.82)'; ctx.fill();
           ctx.strokeStyle = `rgba(${col},.95)`; ctx.lineWidth = 1.2; ctx.stroke();
