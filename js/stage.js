@@ -5,6 +5,7 @@
 import { isBlack, midiToName } from './music.js';
 import { absWi } from './fingering.js';
 import { HandRig, drawSilhouette, drawDetails } from './hands.js';
+import { THEMES, themeFor, mix, rgb, csv } from './themes.js';
 
 // right hand: ice blue, left hand: deep blue – one family, told apart by brightness
 export const PALETTE = {
@@ -36,6 +37,8 @@ export class Stage {
     this.pressed = new Map(); this.targets = new Map(); this.state = new Map(); this.flashes = new Map();
     this.parts = []; this.camPx = 0; this.focus = 60; this.ptrs = new Map(); this.cb = {};
     this.last = performance.now(); this.bps = 1.5;
+    this.themeChoice = opts.theme || 'auto'; this.themeKey = 'ocean'; this.TH = THEMES.ocean;
+    this._grain = this._makeGrain();
     this.hc = document.createElement('canvas'); this.hctx = this.hc.getContext('2d');
     this.hc2 = document.createElement('canvas'); this.hctx2 = this.hc2.getContext('2d');
     this._ro = new ResizeObserver(() => this.resize());
@@ -46,11 +49,23 @@ export class Stage {
     this._raf = requestAnimationFrame(this._loop);
     this.dirty = true;
   }
+  // ------------------------------------------------------------ colour theme
+  setTheme(choice) { this.themeChoice = choice || 'auto'; this._applyTheme(); }
+  _applyTheme() { this.themeKey = themeFor(this.song, this.themeChoice); this.TH = THEMES[this.themeKey]; this._bg = null; this.dirty = true; }
+  /** glow colour (csv) of a hand in the current theme */
+  gc(hand) { return csv(this.TH[hand === 'L' ? 'L' : 'R'].near); }
+  handCol(hand) { return csv(mix(this.TH[hand === 'L' ? 'L' : 'R'].far, [255, 255, 255], 0.45)); }
+  _makeGrain() {
+    // fine glitter: scattered light specks, tiled over the notes so they shimmer as they fall
+    const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d');
+    for (let i = 0; i < 260; i++) { const a = Math.random(); g.fillStyle = `rgba(255,255,255,${0.08 + a * a * 0.6})`; const r = Math.random() < 0.9 ? 0.6 : 1.2; g.beginPath(); g.arc(Math.random() * 96, Math.random() * 96, r, 0, 6.283); g.fill(); }
+    try { return this.ctx.createPattern(c, 'repeat'); } catch { return null; }
+  }
   destroy() { cancelAnimationFrame(this._raf); this._ro.disconnect(); }
   on(ev, fn) { this.cb[ev] = fn; }
 
   setSong(song) {
-    this.song = song; this.notes = song.notes; this.bps = (song.tempo || 90) / 60;
+    this.song = song; this.notes = song.notes; this.bps = (song.tempo || 90) / 60; this._applyTheme();
     this.state.clear(); this.parts.length = 0;
     const ms = song.notes.map((n) => n.m);
     this.songLo = Math.min(...ms); this.songHi = Math.max(...ms);
@@ -96,13 +111,44 @@ export class Stage {
   flash(m, kind) { this.flashes.set(m, { kind, t: performance.now() }); this.dirty = true; }
   burst(m, hand = 'R', n = 6) {
     const k = this.keyRect(m); if (!k) return;
-    const col = PALETTE[hand === 'L' ? 'L' : 'R'].glow;
-    for (let i = 0; i < n && this.parts.length < 160; i++) {
-      const a = -Math.PI / 2 + (Math.random() - 0.5) * 0.9, sp = 30 + Math.random() * 70;
-      this.parts.push({ x: k.x + k.w / 2 + (Math.random() - 0.5) * k.w * 0.6, y: this.hitY - 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, d: 0.6 + Math.random() * 0.7, s: 0.6 + Math.random() * 1.4, c: col });
-    }
+    for (let i = 0; i < n; i++) this._spawn(k.x + k.w / 2, k.w, hand, 1.4);
     this.dirty = true;
   }
+  _spawn(cx, w, hand, power = 1) {
+    if (this.parts.length > (this.W > 900 ? 1000 : 420)) return;
+    const P = this.TH[hand === 'L' ? 'L' : 'R'];
+    const a = -Math.PI / 2 + (Math.random() - 0.5) * 0.8, sp = (24 + Math.random() * 80) * power;
+    this.parts.push({ x: cx + (Math.random() - 0.5) * w * 0.8, y: this.hitY - 3, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, d: 0.9 + Math.random() * 1.8,
+      s: 0.5 + Math.random() * 1.9, seed: Math.random() * 6.28, glint: Math.random() < 0.035, c1: this.TH.spark, c2: P.near });
+  }
+  _emit(cx, w, hand, dt) {
+    let n = dt * 70; while (n > 0) { if (Math.random() < n) this._spawn(cx, w, hand); n -= 1; }
+  }
+  /** the glowing line along the top of the keys, with flares where notes land */
+  _keyline(ctx, now, active) {
+    const L = this.TH.line, y = this.hitY - 2, W = this.W;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createLinearGradient(0, y - 26, 0, y + 10);
+    g.addColorStop(0, rgb(L, 0)); g.addColorStop(0.68, rgb(L, 0.16)); g.addColorStop(0.9, rgb(L, 0.5)); g.addColorStop(0.97, rgb(L, 0.3)); g.addColorStop(1, rgb(L, 0));
+    ctx.fillStyle = g; ctx.fillRect(0, y - 26, W, 36);
+    ctx.fillStyle = rgb(mix(L, [255, 255, 255], 0.3), 0.95); ctx.fillRect(0, y - 1, W, 2);
+    ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillRect(0, y - 0.5, W, 1);
+    for (const [m, p] of active) {
+      const k = this.keyRect(m); if (!k) continue;
+      const col = p.ok === false ? '255,107,122' : this.gc(p.hand || (m < 60 ? 'L' : 'R'));
+      const cx = k.x + k.w / 2, flick = 0.85 + 0.15 * Math.sin(now / 45 + m);
+      // horizontal streak + white-hot core
+      const sw = k.w * 9;
+      const sg = ctx.createLinearGradient(cx - sw, 0, cx + sw, 0);
+      sg.addColorStop(0, `rgba(${col},0)`); sg.addColorStop(0.5, `rgba(${col},${0.9 * flick})`); sg.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = sg; ctx.fillRect(cx - sw, y - 1.5, sw * 2, 3);
+      const rg = ctx.createRadialGradient(cx, y, 0, cx, y, k.w * 1.6);
+      rg.addColorStop(0, `rgba(255,255,255,${0.95 * flick})`); rg.addColorStop(0.35, `rgba(${col},${0.7 * flick})`); rg.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(cx, y, k.w * 1.6, 0, 6.283); ctx.fill();
+    }
+    ctx.restore();
+  }
+
 
   // ------------------------------------------------------------ geometry
   resize() {
@@ -194,7 +240,7 @@ export class Stage {
       g.fillStyle = '#000'; g.fillRect(0, 0, this.W, this.H);
       // the faintest navy haze rising from the keyboard
       const rg = g.createLinearGradient(0, this.hitY - this.H * 0.5, 0, this.hitY);
-      rg.addColorStop(0, 'rgba(20,40,90,0)'); rg.addColorStop(1, 'rgba(20,40,90,.16)');
+      const hz = mix(this.TH.line, [0, 0, 0], 0.72); rg.addColorStop(0, rgb(hz, 0)); rg.addColorStop(1, rgb(hz, 0.22));
       g.fillStyle = rg; g.fillRect(0, 0, this.W, this.hitY);
       this._bg = c;
     }
@@ -257,31 +303,47 @@ export class Stage {
       const y = yb - h; let hh = h;
       if (y + hh > hitY) hh = hitY - y;
       if (hh < 2) continue;
-      const col = this.noteColors(n);
+      const hk = n.h === 'L' ? 'L' : 'R', PH = this.TH[hk];
       const fade = Math.max(0, Math.min(1, (top - n.t) / 1.0));
       let alpha = (dim ? 0.22 : 1) * (st === 'miss' ? 0.5 : 1) * fade;
       if (st === 'hit' || st === 'early' || st === 'late') alpha *= Math.max(0.25, 1 - (this.beat - (n.t + n.d)) * 1.5);
       if (alpha <= 0.01) continue;
-      const isNow = n.t <= this.beat + 1e-6 && n.t + n.d > this.beat;
+      const isNow = n.t <= this.beat + 1e-6 && n.t + n.d > this.beat, on = isNow || st === 'hit';
+      // colour follows the hand and shifts as the note falls: far colour high up, near colour at the keys, hot while sounding
+      const prox = (yy) => Math.max(0, Math.min(1, 1 - (hitY - yy) / (hitY * 0.92)));
+      let cTop, cBot;
+      if (this.opts.colorMode === 'rainbow') { const c = hslRgb((n.m % 12) * 30).split(',').map(Number); cTop = mix(c, [255, 255, 255], 0.35); cBot = c; }
+      else { cTop = mix(PH.far, PH.near, prox(y)); cBot = mix(PH.far, PH.near, prox(y + hh)); }
+      if (on) { cTop = mix(cTop, PH.hot, 0.35); cBot = mix(cBot, PH.hot, 0.7); }
       ctx.save(); ctx.globalAlpha = alpha;
-      const rad = Math.min(4, w / 2.5);
-      if (st === 'miss') ctx.fillStyle = T.miss;
-      else if (st === 'early') ctx.fillStyle = PALETTE.early;
-      else if (st === 'late') ctx.fillStyle = PALETTE.late;
-      else { const g = ctx.createLinearGradient(x, 0, x + w, 0); g.addColorStop(0, col.mid); g.addColorStop(0.5, col.top); g.addColorStop(1, col.mid); ctx.fillStyle = g; }
-      const gc = col.glow || (col.hue != null ? hslRgb(col.hue) : null);
-      if (!dim && gc && st !== 'miss') {
-        // soft halo: additive light around every note, brighter and wider while it sounds
-        const on = isNow || st === 'hit', d = this.dpr || 1;
-        ctx.save(); ctx.globalCompositeOperation = 'lighter';
-        ctx.shadowColor = `rgba(${gc},${on ? 1 : 0.75})`; ctx.shadowBlur = (on ? 46 : 32) * d;
-        ctx.fillStyle = `rgba(${gc},${on ? 0.6 : 0.4})`; rr(ctx, x, y, w, hh, rad); ctx.fill();
-        ctx.shadowBlur = (on ? 12 : 6) * d; ctx.shadowColor = `rgba(${gc},${on ? 0.9 : 0.5})`; ctx.fill();
-        ctx.restore();
+      const rad = Math.min(5, w / 2.2);
+      if (st === 'miss' || st === 'early' || st === 'late') {
+        ctx.fillStyle = st === 'miss' ? T.miss : st === 'early' ? PALETTE.early : PALETTE.late;
+        rr(ctx, x, y, w, hh, rad); ctx.fill();
+      } else {
+        if (!dim) {
+          // additive halo, brighter and wider while the note sounds
+          const d = this.dpr || 1, gcol = csv(cBot);
+          ctx.save(); ctx.globalCompositeOperation = 'lighter';
+          ctx.shadowColor = `rgba(${gcol},${on ? 1 : 0.9})`; ctx.shadowBlur = (on ? 56 : 38) * d;
+          ctx.fillStyle = `rgba(${gcol},${on ? 0.75 : 0.55})`; rr(ctx, x - 1, y - 1, w + 2, hh + 2, rad + 1); ctx.fill(); ctx.fill();
+          ctx.shadowBlur = (on ? 14 : 7) * d; ctx.shadowColor = `rgba(${gcol},${on ? 0.9 : 0.5})`; ctx.fill();
+          ctx.restore();
+        }
+        const g = ctx.createLinearGradient(0, y, 0, y + hh); g.addColorStop(0, rgb(cTop)); g.addColorStop(1, rgb(cBot));
+        ctx.fillStyle = g; rr(ctx, x, y, w, hh, rad); ctx.fill();
+        // luminous core down the middle of the note
+        const cg = ctx.createLinearGradient(x, 0, x + w, 0);
+        cg.addColorStop(0, 'rgba(255,255,255,0)'); cg.addColorStop(0.5, `rgba(255,255,255,${on ? 0.42 : 0.16})`); cg.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = cg; ctx.fill();
+        // glitter that travels with the note
+        if (this._grain && !dim && w > 5) {
+          ctx.save(); ctx.clip(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = alpha * (on ? 0.7 : 0.45);
+          try { this._grain.setTransform(new DOMMatrix().translate(x, y)); } catch {}
+          ctx.fillStyle = this._grain; ctx.fillRect(x, y, w, hh); ctx.restore();
+        }
+        ctx.strokeStyle = rgb(mix(cTop, [255, 255, 255], 0.55), 0.6); ctx.lineWidth = 1; rr(ctx, x + 0.5, y + 0.5, w - 1, hh - 1, rad); ctx.stroke();
       }
-      rr(ctx, x, y, w, hh, rad); ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = col.edge; ctx.lineWidth = 1; rr(ctx, x + 0.5, y + 0.5, w - 1, hh - 1, rad); ctx.stroke();
       if (n.st) { ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fillRect(x + 1, y + 1, w - 2, Math.min(2, hh)); }
       const fl = n.f || (this.opts.handGuide ? n.fa : 0);
       if (w >= 13 && hh >= 14 && !dim && this.opts.fingers !== false) {
@@ -291,29 +353,44 @@ export class Stage {
       ctx.restore();
     }
 
-    // soft light where sounding notes meet the keys
+    // light where sounding notes meet the keys, and embers rising from them
     for (const [m, p] of active) {
       const k = this.keyRect(m); if (!k) continue;
       const hand = p.hand || (m < 60 ? 'L' : 'R');
-      const col = p.ok === false ? '255,107,122' : (PALETTE[hand === 'L' ? 'L' : 'R'].glow);
-      const cx = k.x + k.w / 2, r = Math.max(26, k.w * 2.4);
+      const col = p.ok === false ? '255,107,122' : this.gc(hand);
+      const cx = k.x + k.w / 2, r = Math.max(30, k.w * 3);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
       const g = ctx.createRadialGradient(cx, hitY, 0, cx, hitY, r);
-      g.addColorStop(0, `rgba(${col},.55)`); g.addColorStop(1, `rgba(${col},0)`);
+      g.addColorStop(0, `rgba(${col},.6)`); g.addColorStop(1, `rgba(${col},0)`);
       ctx.fillStyle = g; ctx.fillRect(cx - r, hitY - r, r * 2, r);
-      if (this.playing && Math.random() < dt * 9) this.burst(m, hand, 1);
+      ctx.restore();
+      if (this.playing || p.user) this._emit(cx, k.w, hand, dt);
     }
-
     this._keyboard(ctx, now, active);
+    this._keyline(ctx, now, active);
     if (this.opts.handGuide && this.rigs) { this._active = active; this._hands(ctx, now, dt); }
 
-    // sparks
+    // embers and glints (additive)
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const tnow = now / 1000;
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i];
       p.life -= dt / p.d; if (p.life <= 0) { this.parts.splice(i, 1); continue; }
-      p.vy -= 10 * dt; p.vx *= 0.98; p.x += p.vx * dt; p.y += p.vy * dt;
-      ctx.globalAlpha = Math.max(0, p.life) * 0.9; ctx.fillStyle = `rgb(${p.c})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.s * p.life + 0.3, 0, 6.283); ctx.fill();
+      // rising, swirling drift
+      p.vx += Math.sin(p.y * 0.028 + tnow * 1.7 + p.seed) * 46 * dt;
+      p.vy -= 22 * dt; p.vx *= 0.985; p.vy *= 0.992;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      const a = Math.max(0, p.life), c = mix(p.c1, p.c2, 1 - a);
+      if (p.glint) {
+        const L = p.s * 5 * a;
+        ctx.strokeStyle = rgb(c, a * 0.8); ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(p.x - L, p.y); ctx.lineTo(p.x + L, p.y); ctx.moveTo(p.x, p.y - L); ctx.lineTo(p.x, p.y + L); ctx.stroke();
+        ctx.fillStyle = rgb([255, 255, 255], a); ctx.beginPath(); ctx.arc(p.x, p.y, p.s * 0.7, 0, 6.283); ctx.fill();
+      } else {
+        ctx.fillStyle = rgb(c, a * 0.85); ctx.beginPath(); ctx.arc(p.x, p.y, p.s * (0.4 + a * 0.6), 0, 6.283); ctx.fill();
+      }
     }
+    ctx.restore();
     ctx.globalAlpha = 1;
     for (const [m, f] of this.flashes) if (now - f.t > 450) this.flashes.delete(m);
   }
@@ -331,12 +408,12 @@ export class Stage {
     // felt strip + keybed
     ctx.fillStyle = '#05070c'; ctx.fillRect(0, y0, W, kh + 1);
     const felt = ctx.createLinearGradient(0, y0 - 5, 0, y0 + 1);
-    felt.addColorStop(0, '#0d1a3a'); felt.addColorStop(1, '#060b18');
+    felt.addColorStop(0, '#0b0d14'); felt.addColorStop(1, '#05060a');
     ctx.fillStyle = felt; ctx.fillRect(0, y0 - 5, W, 6);
-    ctx.fillStyle = 'rgba(140,180,255,.35)'; ctx.fillRect(0, y0 - 5, W, 1);
+    
     const whites = [], blacks = [];
     for (const [m, r] of this.rects) (r.black ? blacks : whites).push([m, r]);
-    const colFor = (m, p) => { if (p.ok === false) return '255,107,122'; const hand = p.hand || (m < 60 ? 'L' : 'R'); return PALETTE[hand === 'L' ? 'L' : 'R'].glow; };
+    const colFor = (m, p) => { if (p.ok === false) return '255,107,122'; const hand = p.hand || (m < 60 ? 'L' : 'R'); return this.gc(hand); };
     for (const [m, r] of whites) {
       const x = r.x - this.camPx; if (x + r.w < 0 || x > W) continue;
       const p = active.get(m); const down = !!p; const off = down ? 2 : 0;
@@ -351,7 +428,7 @@ export class Stage {
         ctx.fillStyle = tg; rr(ctx, x + 0.6, y0 + off, r.w - 1.2, kh - off - 1, Math.min(4, r.w * 0.18)); ctx.fill();
       }
       if (this.targets.has(m) && !p) {
-        const pulse = 0.5 + 0.4 * Math.sin(now / 170), c = PALETTE[this.targets.get(m) === 'L' ? 'L' : 'R'].glow;
+        const pulse = 0.5 + 0.4 * Math.sin(now / 170), c = this.gc(this.targets.get(m));
         ctx.fillStyle = `rgba(${c},${0.32 * pulse})`; rr(ctx, x + 0.6, y0, r.w - 1.2, kh - 1, 4); ctx.fill();
         ctx.strokeStyle = `rgba(${c},${0.95 * pulse})`; ctx.lineWidth = 2; rr(ctx, x + 1.6, y0 + 1, r.w - 3.2, kh - 3, 4); ctx.stroke();
       }
@@ -373,7 +450,7 @@ export class Stage {
       ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.fillRect(x + r.w * 0.18, y0 + 2, r.w * 0.64, h * 0.8);
       if (p) { const c = colFor(m, p); const tg = ctx.createLinearGradient(0, y0, 0, y0 + h); tg.addColorStop(0, `rgba(${c},.9)`); tg.addColorStop(1, `rgba(${c},.6)`); ctx.fillStyle = tg; rr(ctx, x, y0, r.w, h, 2.5); ctx.fill(); }
       if (this.targets.has(m) && !p) {
-        const pulse = 0.5 + 0.4 * Math.sin(now / 170), c = PALETTE[this.targets.get(m) === 'L' ? 'L' : 'R'].glow;
+        const pulse = 0.5 + 0.4 * Math.sin(now / 170), c = this.gc(this.targets.get(m));
         ctx.fillStyle = `rgba(${c},${0.5 * pulse})`; rr(ctx, x, y0, r.w, h, 2.5); ctx.fill();
         ctx.strokeStyle = `rgba(${c},${pulse})`; ctx.lineWidth = 1.6; rr(ctx, x + 0.8, y0 + 0.8, r.w - 1.6, h - 1.6, 2.5); ctx.stroke();
       }
@@ -443,7 +520,7 @@ export class Stage {
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.hc.width, this.hc.height); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const line = Math.max(1.3, u * 0.06);
     for (const d of draws) {
-      const col = HANDCOL[d.h], a = d.dim ? 0.35 : 1;
+      const col = this.handCol(d.h), a = d.dim ? 0.35 : 1;
       g.save();
       g.fillStyle = g.strokeStyle = `rgba(4,8,22,${0.55 * a})`; drawSilhouette(g, d.geo, line * 4.2);
       g.fillStyle = g.strokeStyle = `rgba(${col},${a})`; drawSilhouette(g, d.geo, line * 2);
@@ -452,7 +529,7 @@ export class Stage {
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(this.hc, 0, 0); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (const d of draws) {
-      const col = HANDCOL[d.h], a = d.dim ? 0.35 : 1, glow = PALETTE[d.h].glow;
+      const col = this.handCol(d.h), a = d.dim ? 0.35 : 1, glow = this.gc(d.h);
       drawDetails(ctx, d.geo, col, a, u);
       if (d.dim) continue;
       for (const F of d.geo.fingers) {

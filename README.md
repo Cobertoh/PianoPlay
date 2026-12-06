@@ -23,10 +23,12 @@ for you; lenient/normal/strict detection, repeat previous note/chord, loop a mea
 note against the score). Left/right/both hands, show/hide each hand's notes, full screen, metronome,
 finger numbers, sustain-pedal lane.
 
-**Look**: the player is a black concert-style stage: an 88-key realistic keyboard (shrinks to the
-song's range on small screens), glowing ice-blue (right hand) and deep-blue (left hand) falling notes
-and a paper-white sheet strip that can be hidden. The rest of the app is minimal black / dark blue /
-white, with hairline lists instead of cards.
+**Look**: a black concert-style stage with an 88-key realistic keyboard (shrinks to the song's range on
+small screens). Each piece gets its own colour theme (`js/themes.js`: Ember, Gold, Crimson, Amethyst,
+Ocean, Aurora, Frost), picked from the piece or chosen in the player under ··· → Colours, and each hand
+has its own colours within it. Notes shift colour as they fall, glow, shimmer, and burn hotter while
+they sound; a glowing line runs along the keys with flares and rising embers where notes land. The
+rest of the app is minimal black / dark blue / white.
 
 **Hand guide** (`js/fingering.js`, `js/hands.js`): live, see-through human hands above the keys.
 Each hand is a small 3D skeleton (palm, three-jointed fingers, thumb) solved with inverse kinematics,

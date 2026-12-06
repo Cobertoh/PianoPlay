@@ -420,6 +420,8 @@ table.data td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);font-
 .popover.menu>button{flex-direction:row;align-items:center;gap:12px}
 .popover.menu>button svg{color:#7d879d}
 .popover.menu>button.on svg{color:#9cc8ff}
+.sw-row{display:inline-flex;align-items:center;gap:10px}
+.swatch{width:26px;height:10px;border-radius:5px;flex:none;box-shadow:0 0 10px rgba(255,255,255,.12)}
 .pop-sep{height:1px;background:rgba(150,175,255,.12);margin:6px 4px}
 .pop-row{display:flex;align-items:center;gap:6px;padding:6px 10px;font-size:13px;color:#98a1b6}
 .pop-row span{flex:1}

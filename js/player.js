@@ -11,6 +11,7 @@ import { showReport, analyzePedal } from './report.js';
 import { DB } from './db.js';
 import { songToMidi } from './midi.js';
 import { computeHandPoses } from './fingering.js';
+import { THEMES, THEME_KEYS, themeFor, rgb } from './themes.js';
 
 export const SPEEDS = [25, 50, 60, 75, 90, 100];
 const MODE_LABEL = { watch: 'Watch', learn: 'Guided', play: 'Continuous', record: 'Practice & record' };
@@ -53,7 +54,7 @@ export class Player {
     if (st.sheet === false) root.classList.add('no-sheet');
     this.q = (s) => root.querySelector(s);
     $('[data-r=level]', root).innerHTML = levelBadge(song.tier || song.level || 'Beginner') + (song.exact === false ? ' <span class="badge approx">simplified</span>' : '') + ' <span class="small muted">' + esc(ctx.sub || song.composer || '') + '</span>';
-    this.stage = new Stage($('canvas', root), { labels: st.labels === 'all' ? 'all' : 'c', colorMode: st.colors || 'hands', fingers: st.fingers !== false, lookBeats: st.lookBeats || 5, handGuide: st.handGuide !== false && !ctx.isRecording });
+    this.stage = new Stage($('canvas', root), { labels: st.labels === 'all' ? 'all' : 'c', colorMode: st.colors || 'hands', fingers: st.fingers !== false, lookBeats: st.lookBeats || 5, handGuide: st.handGuide !== false && !ctx.isRecording, theme: (st.themes || {})[song.id] || st.theme || 'auto' });
     this.stage.setPoses(computeHandPoses(song.notes));
     this.sheet = new SheetView($('#p-sheet', root), { onTap: (b, bar) => this.onSheetTap(b, bar), onPan: () => {} });
     this.stage.setSong(song);
@@ -124,10 +125,17 @@ export class Player {
     if (kind === 'hand') html = [['L', 'Left hand'], ['both', 'Both hands'], ['R', 'Right hand']].map(([v, t]) => item(v, t, v === this.hand)).join('')
       + `<div class="pop-sep"></div><div class="pop-row"><span>Show notes</span><button class="mini ${this.stage.opts.hide.L ? '' : 'on'}" data-hide="L">Left</button><button class="mini ${this.stage.opts.hide.R ? '' : 'on'}" data-hide="R">Right</button></div>`;
     if (kind === 'speed') html = SPEEDS.map((v) => item(v, v + '%', Math.round(s.speed * 100) === v)).join('');
+    if (kind === 'theme') {
+      const sw = (k) => { const T = THEMES[k]; return `<i class="swatch" style="background:linear-gradient(90deg,${rgb(T.L.near)},${rgb(T.R.far)})"></i>`; };
+      const cur = this.stage.themeChoice;
+      html = `<button data-pv="auto" class="${cur === 'auto' ? 'on' : ''}"><span class="sw-row">${sw(themeFor(this.song, 'auto'))}Auto</span><small>Chosen for this piece</small></button>`
+        + THEME_KEYS.map((k) => `<button data-pv="${k}" class="${cur === k ? 'on' : ''}"><span class="sw-row">${sw(k)}${THEMES[k].name}</span></button>`).join('');
+    }
     if (kind === 'more') html = [
       this.mode === 'learn' ? `<button data-m="repeat">${ico('repeat1')}<span>Repeat previous note</span></button>` : '',
       `<button data-m="loop" class="${s.loop || this.picking ? 'on' : ''}">${ico('loop')}<span>${s.loop ? 'Stop looping' : 'Loop measures'}</span></button>`,
       `<button data-m="metro" class="${s.metronome ? 'on' : ''}">${ico('metro')}<span>Metronome</span></button>`,
+      `<button data-pick="theme">${ico('sparkle')}<span>Colours · ${THEMES[this.stage.themeKey].name}</span></button>`,
       `<button data-m="sheet" class="${this.root.classList.contains('no-sheet') ? '' : 'on'}">${ico('music')}<span>Sheet music</span></button>`,
       this.mode !== 'watch' ? `<button data-m="finish">${ico('flag')}<span>End &amp; show report</span></button>` : '',
       `<button data-m="settings">${ico('sliders')}<span>Practice settings</span></button>`,
@@ -156,13 +164,14 @@ export class Player {
     r.addEventListener('click', async (e) => {
       if (e.target.closest('[data-r=loopchip]')) { s.setLoop(null); this.syncUI(); return; }
       const pop = this.q('[data-r=pop]');
-      const pk = e.target.closest('[data-pick]'); if (pk) { this.openPop(pk.dataset.pick, pk); return; }
+      const pk = e.target.closest('[data-pick]'); if (pk) { const inPop = !!pk.closest('.popover'); if (inPop) pop.hidden = true; this.openPop(pk.dataset.pick, inPop ? this.q('[data-a=more]') : pk); return; }
       const pv = e.target.closest('[data-pv]');
       if (pv) {
         const kind = pop.dataset.kind, v = pv.dataset.pv; pop.hidden = true;
         if (kind === 'mode' && v !== this.mode) { this.mode = v; s.pause(); this.applyMode(); }
         else if (kind === 'hand') { this.hand = v; s.setHand(v); }
         else if (kind === 'speed') s.setSpeed(+v / 100);
+        else if (kind === 'theme') { this.stage.setTheme(v); const st = this.app.store.settings; this.app.store.set('settings.themes', { ...(st.themes || {}), [this.song.id]: v }); }
         this.syncUI(); this.showHint(); return;
       }
       const hd = e.target.closest('[data-hide]'); if (hd) { const h = hd.dataset.hide; this.stage.setHidden(h, !this.stage.opts.hide[h]); hd.classList.toggle('on', !this.stage.opts.hide[h]); return; }
